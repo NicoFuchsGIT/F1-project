@@ -7,8 +7,8 @@ import { OrbitControls } from "./vendor/three/OrbitControls.js";
 import { RoomEnvironment } from "./vendor/three/RoomEnvironment.js";
 
 const GRAVITY = 9.81;
-const LANE = 2; // Abstand jedes Autos von der Mitte
-const STRIP = { length: 36, width: 3.5 };
+const LANE = 2.3; // Abstand jedes Autos von der Mitte
+const STRIP = { length: 36, width: 4 };
 const TILE = 9; // Meter, nach denen sich das Asphaltmuster wiederholt
 const PRESS_SCALE = 0.045; // Meter Pfeil je kN Abtrieb
 const WHEELS = [[AXLE, -0.84], [AXLE, 0.84], [-AXLE, -0.79], [-AXLE, 0.79]];
@@ -139,7 +139,7 @@ export class Stage3D {
     if (!this.turned) {
       // Von schräg hinten, damit links im Bild auch links am Auto ist. So weit weg,
       // dass beide Autos auch im Hochformat ins Bild passen.
-      const distance = 11.5 * Math.max(1, 1.4 / this.camera.aspect);
+      const distance = 12 * Math.max(1, 1.4 / this.camera.aspect);
       this.controls.target.set(0, 1.05, 0);
       this.camera.position.set(-0.8, 0.36, 0.5).normalize().multiplyScalar(distance).add(this.controls.target);
     }
@@ -180,7 +180,7 @@ export class Stage3D {
     // Der Pfeil beginnt am Rand des Autos, sonst läge er darunter.
     const direction = Math.atan2(state.gLat, state.gLong);
     const edge = 1 / Math.hypot(Math.cos(direction) / 3, Math.sin(direction) / 1.1);
-    lane.push.geometry = flatArrow(edge, 0.3 + size * 0.36);
+    lane.push.geometry = flatArrow(edge, 0.3 + size * 0.27);
     lane.push.rotation.y = direction;
     const length = state.downforce * PRESS_SCALE;
     lane.press.visible = length > 0.06;

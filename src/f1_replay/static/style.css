@@ -84,7 +84,7 @@ button:disabled { opacity: .55; cursor: default; }
 h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 200px; text-wrap: balance; }
 .map-body { flex: 1; min-height: 320px; position: relative; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; }
-#map.inset { inset: auto 0 0 auto; width: 150px; height: 110px; pointer-events: none; }
+#map.inset { inset: auto auto 0 0; width: 150px; height: 110px; pointer-events: none; }
 .stage3d { position: absolute; inset: 0; overflow: hidden; }
 .stage3d canvas { display: block; cursor: grab; touch-action: none; }
 .stage3d canvas:active { cursor: grabbing; }
