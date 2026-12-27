@@ -37,19 +37,34 @@
         <label><input type="radio" name="mode" value="ghost" checked><span>Ghost-Duell</span></label>
         <label id="race-mode"><input type="radio" name="mode" value="race"><span>Rennsituation</span></label>
       </div>
-      <div class="segmented" role="radiogroup" aria-label="Kamera">
-        <label><input type="radio" name="camera" value="all" checked><span>Ganze Strecke</span></label>
-        <label><input type="radio" name="camera" value="0"><span id="follow0"></span></label>
-        <label><input type="radio" name="camera" value="1"><span id="follow1"></span></label>
-        <label><input type="radio" name="camera" value="3d"><span>3D</span></label>
+      <div class="segmented" role="radiogroup" aria-label="Ansicht">
+        <label><input type="radio" name="view" value="map" checked><span>Karte</span></label>
+        <label><input type="radio" name="view" value="track"><span>3D-Strecke</span></label>
+        <label><input type="radio" name="view" value="bench"><span>3D-Vergleich</span></label>
       </div>
     </header>
     <div class="map-body">
-      <div id="stage3d" class="stage3d" hidden></div>
+      <div id="view-track" class="stage3d" hidden></div>
+      <div id="view-bench" class="stage3d" hidden></div>
       <canvas id="map" role="img"></canvas>
     </div>
-    <div id="caption3d" class="caption" hidden>
-      <div class="travel">
+    <div class="caption" data-view="track" hidden>
+      <div class="option">
+        Kamera
+        <div class="segmented" role="radiogroup" aria-label="Kamera">
+          <label><input type="radio" name="shot" value="chase" checked><span>Verfolger</span></label>
+          <label><input type="radio" name="shot" value="tv"><span>TV</span></label>
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="Verfolgtes Auto">
+          <label><input type="radio" name="follow" value="0" checked><span data-code="0"></span></label>
+          <label><input type="radio" name="follow" value="1"><span data-code="1"></span></label>
+        </div>
+      </div>
+      <span class="legend">Band auf der Straße: wer im Abschnitt schneller war</span>
+      <span class="note">Verlauf und Höhen stammen aus den Daten, die Fahrlinie ist geschätzt. Breite, Randsteine und Wiese sind angenommen.</span>
+    </div>
+    <div class="caption" data-view="bench" hidden>
+      <div class="option">
         Federweg
         <div class="segmented" role="radiogroup" aria-label="Federweg verstärken">
           <label><input type="radio" name="travel" value="1"><span>1×</span></label>
@@ -62,13 +77,21 @@
       <span class="legend">Pfeil von oben: Abtrieb</span>
       <span class="note">Simuliert, nicht gemessen: Das Modell rechnet aus Speed und g-Kräften, mit gleichen angenommenen Kennwerten für beide Autos. Ziehen dreht die Ansicht.</span>
     </div>
-    <p id="caption" class="caption">
-      Streckenfarbe: wer im Abschnitt schneller war
-      <span class="legend"><i class="key" data-car="0"></i><span id="legend0"></span></span>
-      <span class="legend"><i class="key" data-car="1"></i><span id="legend1"></span></span>
+    <div class="caption" data-view="map">
+      <div class="option">
+        Kamera
+        <div class="segmented" role="radiogroup" aria-label="Ausschnitt">
+          <label><input type="radio" name="camera" value="all" checked><span>Ganze Strecke</span></label>
+          <label><input type="radio" name="camera" value="0"><span data-code="0"></span></label>
+          <label><input type="radio" name="camera" value="1"><span data-code="1"></span></label>
+        </div>
+      </div>
+      <span>Streckenfarbe: wer schneller war</span>
+      <span class="legend"><i class="key" data-car="0"></i><span data-code="0"></span></span>
+      <span class="legend"><i class="key" data-car="1"></i><span data-code="1"></span></span>
       <span class="legend"><i class="key even"></i>gleich schnell</span>
       <span class="note">Die Daten kennen nur die Position entlang der Strecke. Links und rechts ist symbolisch.</span>
-    </p>
+    </div>
     <div class="transport">
       <button id="play" class="play" type="button" aria-label="Abspielen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4l13 8-13 8z"/></svg>

@@ -24,6 +24,7 @@ import numpy as np
 
 from f1_replay import vehicle
 from f1_replay.sources.base import CarData, DataSource, Driver, Lap, Positions, SourceError
+from f1_replay.terrain import build_terrain
 
 TRACK_STEP = 2.0  # Meter zwischen zwei Punkten der Referenzlinie
 FRAME_STEP = 0.1  # Sekunden zwischen zwei Bildern; dazwischen interpoliert der Browser
@@ -32,6 +33,7 @@ SEGMENT_LENGTH = 200.0  # Zielgröße der eingefärbten Abschnitte in Metern
 EVEN_THRESHOLD = 0.01  # Sekunden; darunter gilt ein Abschnitt als ausgeglichen
 PAD = 3.0  # Sekunden Daten vor und nach dem gezeigten Fenster
 LINE_STEP = 5.0  # Meter zwischen zwei Punkten der geschätzten Fahrlinie
+HEIGHT_SMOOTHING = 12.0  # Meter, über die das Höhenprofil geglättet wird
 LINE_ROOM = 4.5  # Meter, die ein Auto von der Streckenmitte abweichen kann
 GRAVITY = 9.81
 MAX_LAP = 600.0  # Sekunden; längere "Runden" sind Unterbrechungen (Rote Flagge)
@@ -119,7 +121,11 @@ class Track:
     y: np.ndarray
     step: float
     sectors: tuple[float, float] | None = None  # Meter bis Ende Sektor 1 und 2
-    curvature: np.ndarray | None = None  # 1/m entlang der Fahrlinie, links positiv
+    # Geschätzte Fahrlinie, siehe ``racing_line``
+    line: np.ndarray | None = None  # Meter neben der Streckenmitte, links positiv
+    curvature: np.ndarray | None = None  # 1/m, links positiv
+    z: np.ndarray | None = None  # Höhe über dem tiefsten Punkt der Strecke in Metern
+    terrain: dict | None = None
 
     @property
     def length(self) -> float:
@@ -134,9 +140,15 @@ class Track:
         )
 
     def curvature_at(self, s: np.ndarray) -> np.ndarray:
-        n = len(self.curvature)
-        grid = np.arange(n + 1) * self.length / n
-        return np.interp(np.mod(s, self.length), grid, np.append(self.curvature, self.curvature[0]))
+        return self._along(self.curvature, s)
+
+    def line_at(self, s: np.ndarray) -> np.ndarray:
+        return self._along(self.line, s)
+
+    def _along(self, values: np.ndarray, s: np.ndarray) -> np.ndarray:
+        """Schlägt eine gleichmäßig über die Runde verteilte Reihe nach."""
+        grid = np.arange(len(values) + 1) * self.length / len(values)
+        return np.interp(np.mod(s, self.length), grid, np.append(values, values[0]))
 
     def normal(self, s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Einheitsvektor nach links, quer zur Fahrtrichtung."""
@@ -196,7 +208,7 @@ def _track_from_laps(pos: Positions, car: CarData, group: Sequence[TimedLap]) ->
     inside = (pos.t >= group[0].start) & (pos.t <= group[0].end)
     track = _closed_line(pos.x[inside], pos.y[inside])
     first = min(lap.start for lap in group)
-    progress, _ = project(track, pos, car, anchor_time=first, anchor=None)
+    progress, offset = project(track, pos, car, anchor_time=first, anchor=None)
 
     def place(times: list[float]) -> float:
         """Mittlerer Ort auf der Strecke zu den offiziellen Zeiten."""
@@ -210,11 +222,27 @@ def _track_from_laps(pos: Positions, car: CarData, group: Sequence[TimedLap]) ->
         if 0 < one < two:
             sectors = (one, two)
     track = Track(x=x, y=y, step=track.step, sectors=sectors)
-    return replace(track, curvature=racing_curvature(track))
+    z = _height_profile(track, progress - line, offset, pos.z)
+    terrain = build_terrain(track.x, track.y, z, track.step)
+    offset, curvature = racing_line(track)
+    return replace(track, line=offset, curvature=curvature, z=z, terrain=terrain)
 
 
-def racing_curvature(track: Track) -> np.ndarray:
-    """Krümmung einer geschätzten Fahrlinie.
+def _height_profile(track, progress, offset, z) -> np.ndarray:
+    """Höhe an jedem Punkt der Linie, gemittelt über alle Runden."""
+    if z is None:
+        return np.zeros(len(track.x))
+    on_track = np.abs(offset) < OFF_TRACK
+    s, z = np.mod(progress[on_track], track.length), z[on_track]
+    # Über die Ziellinie hinaus wiederholen, damit dort keine Stufe entsteht.
+    s = np.concatenate([s - track.length, s, s + track.length])
+    at = np.arange(len(track.x)) * track.step
+    height = _local_linear(s, np.tile(z, 3), at, HEIGHT_SMOOTHING)
+    return height - height.min()
+
+
+def racing_line(track: Track) -> tuple[np.ndarray, np.ndarray]:
+    """Schätzt die Fahrlinie: Abstand zur Streckenmitte und Krümmung.
 
     Die Quelle kennt nur die Streckenmitte. Mit deren Krümmung kämen in Suzuka über
     11 g heraus, weil Fahrer Kurven über die ganze Breite abrunden. Gesucht ist
@@ -244,7 +272,7 @@ def racing_curvature(track: Track) -> np.ndarray:
     x0, y0, x1, y1 = np.roll(x, 3), np.roll(y, 3), np.roll(x, -3), np.roll(y, -3)
     cross = (x - x0) * (y1 - y0) - (y - y0) * (x1 - x0)
     sides = np.hypot(x - x0, y - y0) * np.hypot(x1 - x, y1 - y) * np.hypot(x1 - x0, y1 - y0)
-    return 2 * cross / np.maximum(sides, 1e-9)
+    return offset, 2 * cross / np.maximum(sides, 1e-9)
 
 
 def _closed_line(x: np.ndarray, y: np.ndarray) -> Track:
@@ -413,7 +441,7 @@ def build_drive(
     # Kurzfristig dem Speed glauben, langfristig den Positionen.
     t = np.arange(pos.t[0], pos.t[-1], 0.05)
     residual = _running_median(raw - _driven(car, pos.t, since=pos.t[0]), 5)
-    progress = _driven(car, t, since=pos.t[0]) + _smooth_time(pos.t, residual, t, sigma=1.2)
+    progress = _driven(car, t, since=pos.t[0]) + _local_linear(pos.t, residual, t, sigma=1.2)
 
     # Auf die offiziellen Zeiten eichen. Der Start von Runde 1 taugt nicht dafür:
     # Da stehen die Autos in der Startaufstellung, nicht auf der Linie.
@@ -460,7 +488,7 @@ def _running_median(v: np.ndarray, width: int) -> np.ndarray:
     return np.median(np.lib.stride_tricks.sliding_window_view(padded, width), axis=1)
 
 
-def _smooth_time(t, v, q, sigma):
+def _local_linear(t, v, q, sigma):
     """Lokal lineares, gauß-gewichtetes Mittel von ``v(t)`` an den Stellen ``q``."""
     out = np.empty(len(q))
     for i in range(0, len(q), 512):
@@ -523,6 +551,9 @@ def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pic
         "track": {
             "x": _r(track.x, 2),
             "y": _r(track.y, 2),
+            "z": _r(track.z, 2),
+            "line": _r(track.line_at(np.arange(len(track.x)) * track.step), 2),
+            "terrain": track.terrain,
             "step": track.step,
             "length": round(track.length, 1),
             "sectors": [round(s, 1) for s in track.sectors] if track.sectors else None,

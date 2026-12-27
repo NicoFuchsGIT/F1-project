@@ -52,6 +52,7 @@ class Positions:
     t: np.ndarray  # Unix-Sekunden, streng steigend
     x: np.ndarray  # Meter
     y: np.ndarray  # Meter
+    z: np.ndarray | None = None  # Höhe in Metern; None, wenn unbekannt
 
 
 @dataclass(frozen=True)

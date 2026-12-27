@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from f1_replay.replay import build_track
 from f1_replay.sources.base import CarData, Driver, Lap, Positions, Race, SourceError
 
 T0 = 1_700_000_000.0
@@ -25,6 +26,8 @@ class SyntheticRace:
         arc = np.concatenate([[0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
         self.length = arc[-1]
         self._line = (arc, x, y)
+        # Höhe über dem Meer. An der Kreuzung liegen beide Wege verschieden hoch.
+        self.height = lambda s: 100 + 15 * np.sin(2 * np.pi * s / self.length + 1)
         self.truth = {}
         self._laps = []
         for number, pace, delay in ((1, 1.0, 0.0), (2, 0.99, 1.5)):
@@ -96,7 +99,8 @@ class SyntheticRace:
         dx, dy = np.interp(ahead, arc, x) - px, np.interp(ahead, arc, y) - py
         norm = np.hypot(dx, dy)
         jitter = self._rng.uniform(-0.08, 0.08, len(t))
-        return Positions(t + jitter, px - dy / norm * aside, py + dx / norm * aside)
+        z = np.round(self.height(where), 1)
+        return Positions(t + jitter, px - dy / norm * aside, py + dx / norm * aside, z)
 
     def car_data(self, race_id, driver, start, end):
         t = self._times(driver, start, end)
@@ -108,3 +112,8 @@ class SyntheticRace:
 @pytest.fixture(scope="session")
 def race():
     return SyntheticRace()
+
+
+@pytest.fixture(scope="session")
+def track(race):
+    return build_track(race, "1", race.laps("1"))

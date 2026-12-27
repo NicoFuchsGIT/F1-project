@@ -8,14 +8,17 @@ const $ = (id) => document.getElementById(id);
 const PLAY = "M7 4l13 8-13 8z";
 const PAUSE = "M6 4h4v16H6zM14 4h4v16h-4z";
 
-const state = { drivers: [], replay: null, scenes: {}, mode: "ghost", t: 0, playing: false, speed: 1 };
+const state = { drivers: [], replay: null, scenes: {}, mode: "ghost", view: "map", t: 0, playing: false, speed: 1 };
 const map = new TrackMap($("map"));
 const charts = new Charts($("charts"), (distance) => seek(scene().timeAt(0, distance)));
 const gMeter = new GMeter($("g-meter"));
 const cockpits = [...document.querySelectorAll(".cockpit")];
 const scene = () => state.scenes[state.mode];
-let stage3d = null; // erst beim ersten Umschalten geladen
-let shows3d = false;
+// 3D-Ansichten werden erst beim ersten Umschalten geladen.
+const stages = {
+  track: { load: () => import("./track3d.js").then(({ TrackView }) => TrackView) },
+  bench: { load: () => import("./bench3d.js").then(({ Bench }) => Bench) },
+};
 
 // -- Laden ----------------------------------------------------------------------------
 
@@ -127,8 +130,7 @@ function show(replay, title) {
   $("title").textContent = `${title}, ${laps}`;
   document.title = `${cars[0].code} gegen ${cars[1].code} · F1 Replay`;
   cars.forEach((car, k) => {
-    $(`legend${k}`).textContent = car.code;
-    $(`follow${k}`).textContent = `${car.code} folgen`;
+    document.querySelectorAll(`[data-code="${k}"]`).forEach((node) => (node.textContent = car.code));
     buildCockpit(cockpits[k], car);
     $(`g-code${k}`).textContent = car.short;
     for (const [kind, value] of Object.entries(car.peakG)) $(`g-${kind}${k}`).textContent = `${seconds(value, 1)} g`;
@@ -151,32 +153,39 @@ function show(replay, title) {
       gLat.map((lateral, i) => [lateral, gLong[i]]).slice(0, Math.ceil(cars[k].lapTime / replay.ghost.step)),
     ),
   );
-  stage3d?.load(cars, replay.vehicle, Object.values(state.scenes));
+  stage()?.load(replay, Object.values(state.scenes).filter(Boolean));
   startScene(0);
 }
 
-/** Wechselt zwischen Karte und 3D-Ansicht. In 3D bleibt die Karte klein in der Ecke. */
-async function setCamera(value) {
-  shows3d = value === "3d";
-  if (shows3d && !stage3d) {
+/** Die sichtbare 3D-Ansicht; auf der Karte keine. */
+function stage() {
+  return stages[state.view]?.stage;
+}
+
+/** Wechselt die Ansicht. In 3D bleibt die Karte klein in der Ecke. */
+async function setView(view) {
+  state.view = view;
+  const entry = stages[view];
+  if (entry) {
     try {
-      const { Stage3D } = await import("./stage3d.js");
-      stage3d ??= new Stage3D($("stage3d"));
-      if (state.replay) stage3d.load(state.replay.cars, state.replay.vehicle, Object.values(state.scenes));
+      const View = await entry.load();
+      if (state.view !== view) return; // inzwischen weitergeklickt
+      entry.stage ??= new View($(`view-${view}`));
+      if (state.replay && entry.stage.replay !== state.replay) {
+        entry.stage.load(state.replay, Object.values(state.scenes).filter(Boolean));
+      }
     } catch (error) {
       console.error(error);
       say("Die 3D-Ansicht startet nicht. Sie braucht WebGL, das im Browser abgeschaltet sein kann.");
-      document.querySelector('[name="camera"][value="all"]').checked = true;
-      return setCamera("all");
+      document.querySelector('[name="view"][value="map"]').checked = true;
+      return setView("map");
     }
   }
-  $("stage3d").hidden = $("caption3d").hidden = !shows3d;
-  $("caption").hidden = shows3d;
-  $("map").classList.toggle("inset", shows3d);
-  map.setCamera(shows3d ? "mini" : value);
-  if (state.playing) return;
-  if (shows3d) render(0);
-  else glide();
+  for (const name of Object.keys(stages)) $(`view-${name}`).hidden = name !== view;
+  for (const caption of document.querySelectorAll(".caption[data-view]")) caption.hidden = caption.dataset.view !== view;
+  $("map").classList.toggle("inset", Boolean(entry));
+  map.setCamera(entry ? "mini" : document.querySelector('[name="camera"]:checked').value);
+  if (!state.playing) render(0);
 }
 
 function startScene(t) {
@@ -259,7 +268,7 @@ function render(elapsed) {
   map.draw(now, elapsed);
   charts.setProgress(now.map((car) => car.progress));
   gMeter.draw(scene(), state.t);
-  if (shows3d) stage3d?.draw(scene(), state.t, state.speed);
+  stage()?.draw(scene(), state.t, state.speed);
   now.forEach((car, k) => {
     const { speed, gear, gasBar, brakeBar } = cockpits[k].parts;
     speed.textContent = Math.round(car.speed);
@@ -313,8 +322,14 @@ $("seek").addEventListener("input", (event) => seek(Number(event.target.value)))
 for (const input of document.querySelectorAll(".map-panel [type=radio]")) {
   input.addEventListener("change", () => {
     if (input.name === "speed") state.speed = Number(input.value);
-    if (input.name === "camera") setCamera(input.value);
-    if (input.name === "travel") stage3d.setExaggeration(Number(input.value));
+    if (input.name === "camera") {
+      map.setCamera(input.value);
+      if (!state.playing) glide();
+    }
+    if (input.name === "view") setView(input.value);
+    if (input.name === "travel") stage().setExaggeration(Number(input.value));
+    if (input.name === "shot") stage().setCamera({ shot: input.value });
+    if (input.name === "follow") stage().setCamera({ follow: Number(input.value) });
     if (input.name === "mode") {
       // An derselben Stelle der Strecke bleiben, nicht zur selben Uhrzeit.
       const { progress } = scene().car(0, state.t);

@@ -41,7 +41,7 @@ def make(tmp_path, monkeypatch):
 
 
 def location(second, x, y):
-    return {"date": f"2024-09-01T13:00:{second:06.3f}+00:00", "x": x, "y": y, "z": 0}
+    return {"date": f"2024-09-01T13:00:{second:06.3f}+00:00", "x": x, "y": y, "z": 800}
 
 
 def test_only_finished_races_are_listed(make):
@@ -59,6 +59,7 @@ def test_positions_are_metres_sorted_and_without_dropouts(make):
     source = make({"sessions": [SESSION], "location": rows[::-1]})
     pos = source.positions("7", 16, 1725195600, 1725195660)
     assert pos.x.tolist() == [i + 1.0 for i in range(12)]
+    assert pos.z.tolist() == [80.0] * 12
     assert (pos.t[1:] > pos.t[:-1]).all()
 
 

@@ -105,9 +105,10 @@ class OpenF1Source:
         return sorted(laps, key=lambda lap: (lap.driver, lap.number))
 
     def positions(self, race_id: str, driver: int, start: float, end: float) -> Positions:
-        t, cols = self._samples("location", race_id, driver, start, end, ("x", "y"))
+        t, cols = self._samples("location", race_id, driver, start, end, ("x", "y"), ("z",))
         # OpenF1 liefert Zehntelmeter.
-        return Positions(t=t, x=cols["x"] / 10, y=cols["y"] / 10)
+        x, y, z = (cols[axis] / 10 for axis in "xyz")
+        return Positions(t=t, x=x, y=y, z=None if np.isnan(z).any() else z)
 
     def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData:
         fields = ("speed", "throttle", "brake", "n_gear", "rpm")

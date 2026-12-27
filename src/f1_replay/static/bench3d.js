@@ -1,10 +1,10 @@
-/** Bühne mit beiden Autos nebeneinander auf rollendem Asphalt. */
+/** Vergleich: beide Autos nebeneinander auf rollendem Asphalt, mit Kräften. */
 import * as THREE from "three";
-import { AXLE, CarModel, WHEEL_RADIUS } from "./carmodel.js";
+import { AXLE, WHEEL_RADIUS } from "./carmodel.js";
 import { element, seconds } from "./format.js";
-import { onThemeChange, readColors } from "./theme.js";
+import { Stage } from "./stage.js";
+import { canvasTexture, grain } from "./textures.js";
 import { OrbitControls } from "./vendor/three/OrbitControls.js";
-import { RoomEnvironment } from "./vendor/three/RoomEnvironment.js";
 
 const GRAVITY = 9.81;
 const LANE = 2.3; // Abstand jedes Autos von der Mitte
@@ -13,33 +13,13 @@ const TILE = 9; // Meter, nach denen sich das Asphaltmuster wiederholt
 const PRESS_SCALE = 0.045; // Meter Pfeil je kN Abtrieb
 const WHEELS = [[AXLE, -0.84], [AXLE, 0.84], [-AXLE, -0.79], [-AXLE, 0.79]];
 
-export class Stage3D {
+export class Bench extends Stage {
   constructor(root) {
-    this.root = root;
+    super(root, "Simulierter Vergleich beider Autos in 3D");
     this.exaggeration = 10;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.canvas = this.renderer.domElement;
-    this.canvas.tabIndex = -1;
-    this.canvas.setAttribute("role", "img");
-    this.canvas.setAttribute("aria-label", "Simulierte 3D-Ansicht beider Autos");
-    root.append(this.canvas);
-
-    this.scene = new THREE.Scene();
-    const generator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.55;
-    generator.dispose();
-    const sun = new THREE.DirectionalLight("#ffffff", 2.4);
-    sun.position.set(3, 8, 4);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, near: 1, far: 16 });
-    sun.shadow.normalBias = 0.02;
-    this.scene.add(sun);
-
-    this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
+    this.sun.position.set(3, 8, 4);
+    this.setShadowRange(5, 8);
+    this.sun.shadow.normalBias = 0.02;
     this.controls = new OrbitControls(this.camera, this.canvas);
     Object.assign(this.controls, { enablePan: false, minDistance: 5, maxDistance: 22, maxPolarAngle: 1.52 });
     this.canvas.style.touchAction = "pan-y"; // senkrecht wischen scrollt weiter die Seite
@@ -47,14 +27,8 @@ export class Stage3D {
     this.controls.addEventListener("change", () => this.render());
 
     this.lanes = [0, 1].map((k) => this.buildLane(k));
-    this.labels = [0, 1].map((k) => element("div", { className: "car-label", "data-car": k }));
     this.infos = [0, 1].map((k) => buildInfo(k));
-    root.append(...this.labels, ...this.infos.map((info) => info.table));
-    onThemeChange(() => {
-      this.paint();
-      this.render();
-    });
-    new ResizeObserver(() => this.resize()).observe(root);
+    root.append(...this.infos.map((info) => info.table));
   }
 
   buildLane(k) {
@@ -81,44 +55,28 @@ export class Stage3D {
     group.add(push);
     const press = arrow();
     group.add(press);
-    return { group, asphalt, patches, push, press, car: null };
+    return { group, asphalt, patches, push, press };
   }
 
-  load(cars, vehicle, scenes) {
-    this.cars = cars;
-    this.vehicle = vehicle;
-    this.last = null;
+  build() {
     const highest = (values) => values.reduce((a, b) => Math.max(a, b), 0);
-    const all = scenes.filter(Boolean).flatMap((scene) => scene.cars);
+    const all = this.scenes.flatMap((scene) => scene.cars);
     this.strongest = highest(all.map((car) => highest(car.downforce)));
     // Größte Einfederung der Runde. Verstärkt gezeichnet, startet die Karosserie um so
     // viel höher, dass sie genau dort wieder auf ihre echte Höhe kommt.
     this.deepest = highest(all.flatMap((car) => car.loads.map((row, i) => this.travel(highest(row), i))));
     this.lanes.forEach((lane, k) => {
-      if (lane.car) {
-        lane.group.remove(lane.car.group);
-        lane.car.dispose();
-      }
-      this.labels[k].textContent = this.infos[k].name.textContent = cars[k].code;
-      lane.car = new CarModel(readColors().cars[k], cars[k].compound);
-      lane.group.add(lane.car.group);
+      this.infos[k].name.textContent = this.replay.cars[k].code;
+      lane.group.add(this.models[k].group);
     });
-    this.paint();
-    this.resize();
   }
 
-  /** Federweg in Metern gegenüber dem stehenden Auto. */
-  travel(load, wheel) {
-    return (load - this.vehicle.restLoads[wheel]) / this.vehicle.stiffness / 1000;
-  }
-
-  paint() {
-    const colors = readColors();
+  paint(colors) {
+    super.paint(colors);
     this.lanes.forEach((lane, k) => {
       lane.asphalt.map?.dispose();
       lane.asphalt.map = asphaltTexture(colors);
       lane.asphalt.needsUpdate = true;
-      lane.car?.materials.paint.color.set(colors.cars[k]);
       lane.push.material.color.set(colors.cars[k]);
       lane.patches.forEach((patch) => patch.material.color.set(colors.cars[k]));
       lane.press.children.forEach((part) => part.material.color.set(colors["ink-2"]));
@@ -130,12 +88,8 @@ export class Stage3D {
     if (this.last) this.draw(...this.last);
   }
 
-  resize() {
-    const { clientWidth: width, clientHeight: height } = this.root;
-    if (!width || !height) return;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-    this.renderer.setSize(width, height);
-    this.camera.aspect = width / height;
+  /** Ausgangsblick, solange niemand die Ansicht gedreht hat. */
+  frame() {
     if (!this.turned) {
       // Von schräg hinten, damit links im Bild auch links am Auto ist. So weit weg,
       // dass beide Autos auch im Hochformat ins Bild passen.
@@ -143,15 +97,12 @@ export class Stage3D {
       this.controls.target.set(0, 1.05, 0);
       this.camera.position.set(-0.8, 0.36, 0.5).normalize().multiplyScalar(distance).add(this.controls.target);
     }
-    this.camera.updateProjectionMatrix();
     this.controls.update();
-    this.render();
   }
 
   /** ``pace``: Abspieltempo. Schneller als 1× soll die Straße nicht flimmern. */
   draw(scene, t, pace = 1) {
     this.last = [scene, t, pace];
-    if (!this.cars) return;
     this.lanes.forEach((lane, k) => this.drawCar(lane, scene.car(k, t), k, Math.min(1 / pace, 1)));
     this.render();
   }
@@ -159,13 +110,10 @@ export class Stage3D {
   drawCar(lane, state, k, slow) {
     const { exaggeration } = this;
     const travel = state.loads.map((load, i) => this.travel(load, i));
-    const speed = state.speed / 3.6;
-    // Lenkwinkel, den ein Auto für diesen Kurvenradius mindestens braucht
-    const curvature = speed > 5 ? (state.gLat * GRAVITY) / speed ** 2 : 0;
-    lane.car.setPose({
+    this.models[k].setPose({
       travel: travel.map((v) => v * exaggeration),
       lift: this.deepest * (exaggeration - 1),
-      steer: Math.atan(2 * AXLE * curvature),
+      steer: this.steering(state),
       // Langsamer als in echt, sonst scheint sich das Rad rückwärts zu drehen.
       roll: (state.progress / WHEEL_RADIUS) * 0.07 * slow,
       drs: state.drs === 1,
@@ -195,21 +143,7 @@ export class Stage3D {
     rear.textContent = millimetres(2, 3);
     drs.parentElement.hidden = state.drs === null;
     drs.textContent = state.drs ? "offen" : "zu";
-    this.anchors ??= [];
     this.anchors[k] = new THREE.Vector3(-0.15, top + this.strongest * PRESS_SCALE + 0.05, lane.group.position.z);
-  }
-
-  render() {
-    this.renderer.render(this.scene, this.camera);
-    this.anchors?.forEach((anchor, k) => {
-      const at = anchor.clone().project(this.camera);
-      const label = this.labels[k];
-      const [w, h] = [label.offsetWidth, label.offsetHeight];
-      const x = ((at.x + 1) / 2) * this.root.clientWidth - w / 2;
-      const y = ((1 - at.y) / 2) * this.root.clientHeight - h;
-      const inside = (v, size) => Math.min(Math.max(v, 0), Math.max(size, 0));
-      label.style.transform = `translate(${inside(x, this.root.clientWidth - w)}px, ${inside(y, this.root.clientHeight - h)}px)`;
-    });
   }
 }
 
@@ -227,26 +161,13 @@ function buildInfo(k) {
   return { table, name, ...fields };
 }
 
-function canvasTexture(width, height, paint) {
-  const canvas = element("canvas", { width, height });
-  paint(canvas.getContext("2d"));
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.anisotropy = 8;
-  return texture;
-}
-
 /** Asphalt mit Körnung, Fugen und Randlinien. Die Fugen machen das Tempo sichtbar. */
 function asphaltTexture(colors) {
   const [w, h] = [1024, 400];
   const texture = canvasTexture(w, h, (ctx) => {
     ctx.fillStyle = colors.asphalt;
     ctx.fillRect(0, 0, w, h);
-    let seed = 7;
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 16000; i++) {
-      ctx.fillStyle = random() > 0.5 ? "rgb(255 255 255 / .07)" : "rgb(0 0 0 / .09)";
-      ctx.fillRect(random() * w, random() * h, 2, 2);
-    }
+    grain(ctx, w, h, 16000);
     ctx.fillStyle = "rgb(0 0 0 / .16)";
     ctx.fillRect(0, 0, 6, h);
     ctx.fillRect(w / 2, 0, 6, h);
@@ -254,20 +175,20 @@ function asphaltTexture(colors) {
     ctx.fillRect(0, 10, w / 2, 11);
     ctx.fillRect(0, h - 21, w / 2, 11);
   });
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
   texture.repeat.x = STRIP.length / TILE;
   return texture;
 }
 
 /** Blendet das Asphaltband vorn und hinten aus. */
 function fadeTexture() {
-  return canvasTexture(256, 4, (ctx) => {
+  const texture = canvasTexture(256, 4, (ctx) => {
     const gradient = ctx.createLinearGradient(0, 0, 256, 0);
     [[0, "#000"], [0.28, "#fff"], [0.72, "#fff"], [1, "#000"]].forEach(([at, color]) => gradient.addColorStop(at, color));
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 256, 4);
   });
+  texture.colorSpace = THREE.NoColorSpace; // Deckkraft, keine Farbe
+  return texture;
 }
 
 /** Pfeil auf dem Boden entlang +x, beginnt ``start`` Meter vor der Automitte. */

@@ -95,9 +95,8 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 200px; text-wrap: b
 .car-info caption { text-align: left; font-weight: 600; font-size: 13px; white-space: nowrap; }
 .car-info th { text-align: left; font-weight: 400; color: var(--ink-2); padding: 0 10px 0 0; }
 .car-info td { text-align: right; padding: 0; min-width: 46px; }
-.travel { display: flex; align-items: center; gap: 8px; }
-.caption:has(.travel) { align-items: center; }
-.caption { margin: 0; font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.option { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.caption { margin: 0; font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .legend { white-space: nowrap; }
 .note { flex-basis: 100%; }
 

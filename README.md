@@ -4,8 +4,10 @@ Zwei Formel-1-Autos in einer Rennrunde vergleichen, animiert aus der Vogelperspe
 
 - **Ghost-Duell:** Beide starten gleichzeitig an der Ziellinie. Man sieht, wo wer Zeit gewinnt.
 - **Rennsituation:** Beide fahren mit dem echten Abstand aus dem Rennen.
-- **Kamera:** ganze Strecke, Nahansicht, die einem Auto folgt, oder 3D.
-- **3D-Ansicht:** beide Autos nebeneinander, mit simulierter Federung, Radlast und Abtrieb.
+- **Karte:** die ganze Strecke oder eine Nahansicht, die einem Auto folgt.
+- **3D-Strecke:** die Runde auf der echten Strecke mit ihren Höhen, aus der Verfolgerkamera oder von
+  TV-Kameras am Rand.
+- **3D-Vergleich:** beide Autos nebeneinander, mit simulierter Federung, Radlast und Abtrieb.
 - **g-Kräfte:** Bremsen, Beschleunigen und Kurven als Punkt im Kreis, dazu die Höchstwerte der Runde.
 - **Werte:** Abstand, Speed, Gang, Gas und Bremse live, dazu Diagramme über die Runde. Die Strecke
   ist in der Farbe des Fahrers eingefärbt, der im jeweiligen Abschnitt schneller war.
@@ -63,7 +65,12 @@ Wie genau ist das?
   für beide Autos gleich, Unterschiede kommen also nur vom Tempo. Kurze Spitzen fallen durch die
   Glättung kleiner aus, überhöhte Kurven und Bodenwellen fehlen, und bei Funklücken sind einzelne
   Ausreißer möglich.
-- **Die 3D-Ansicht ist simuliert.** Federwege, Radlasten und Abtrieb kennt nur das Team. Das Modell
+- **Die 3D-Strecke ist nur so genau wie die Daten.** Verlauf und Höhen sind echt: Zwei Fahrer weichen in
+  der Höhe meist nur wenige Zentimeter voneinander ab, und die Brücke in Suzuka entsteht von selbst.
+  Die Fahrlinie ist geschätzt und für beide gleich. Fahren die Autos dicht beieinander, rückt die App
+  sie nebeneinander, wer wirklich innen war, weiß sie nicht. Breite (12 m), Randsteine und Wiese sind
+  angenommen, Gebäude und überhöhte Kurven fehlen.
+- **Der 3D-Vergleich ist simuliert.** Federwege, Radlasten und Abtrieb kennt nur das Team. Das Modell
   in `vehicle.py` leitet sie aus Speed und g-Kräften ab, mit angenommenen Kennwerten, die für alle
   Autos und Strecken gleich sind. Es zeigt, wie ein typisches Auto reagiert, nicht welches Team das
   bessere Fahrwerk hat. Echt sind Speed, Reifenmischung und bis 2025 das DRS. Für die beweglichen
@@ -76,6 +83,7 @@ Wie genau ist das?
 | `src/f1_replay/sources/base.py` | Schnittstelle, die jede Datenquelle erfüllen muss |
 | `src/f1_replay/sources/openf1.py` | OpenF1 abrufen und zwischenspeichern |
 | `src/f1_replay/replay.py` | Strecke, Fahrtverlauf und Abstände berechnen |
+| `src/f1_replay/terrain.py` | Gelände rund um die Strecke für die 3D-Ansicht |
 | `src/f1_replay/vehicle.py` | Fahrzeugmodell für die 3D-Ansicht, alle Kennwerte stehen oben |
 | `src/f1_replay/server.py` | HTTP-Schnittstelle |
 | `src/f1_replay/static/` | Oberfläche (JavaScript ohne Build-Schritt) |
