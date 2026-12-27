@@ -4,6 +4,8 @@ Zwei Formel-1-Autos in einer Rennrunde vergleichen, animiert aus der Vogelperspe
 
 - **Ghost-Duell:** Beide starten gleichzeitig an der Ziellinie. Man sieht, wo wer Zeit gewinnt.
 - **Rennsituation:** Beide fahren mit dem echten Abstand aus dem Rennen.
+- **Rennmomente:** Liste der Überholmanöver, Vorfälle und Strafen eines Rennens. Ein Klick spielt die
+  Stelle ab, sechs Sekunden vorher geht es los.
 - **Karte:** die ganze Strecke oder eine Nahansicht, die einem Auto folgt.
 - **3D-Strecke:** die Runde auf der echten Strecke mit ihren Höhen, aus der Verfolgerkamera oder von
   TV-Kameras am Rand.
@@ -51,7 +53,9 @@ Ein Klick in ein Diagramm springt an diese Stelle der Strecke.
 
 Die Daten kommen von [OpenF1](https://openf1.org), ohne Konto und für Rennen ab 2023. Geladene Runden
 liegen in `~/.cache/f1-replay` (änderbar über `F1_REPLAY_CACHE`) und öffnen sich danach sofort.
-Während einer laufenden F1-Session sperrt OpenF1 den freien Zugriff.
+Während einer laufenden F1-Session sperrt OpenF1 den freien Zugriff. Wo welche Kurve liegt, kommt von
+[MultiViewer](https://multiviewer.app). Fehlt eine Strecke dort, geht alles bis auf die Schätzung von
+Vorfällen.
 
 Wie genau ist das?
 
@@ -65,6 +69,11 @@ Wie genau ist das?
   für beide Autos gleich, Unterschiede kommen also nur vom Tempo. Kurze Spitzen fallen durch die
   Glättung kleiner aus, überhöhte Kurven und Bodenwellen fehlen, und bei Funklücken sind einzelne
   Ausreißer möglich.
+- **Rennmomente sind gefiltert.** Platzwechsel zählen nur auf der Strecke und nur, wenn die Rundenzeiten
+  sie bestätigen. Boxenstopps, Autos mit einem Problem (über 5 s langsamer als das Feld) und die ersten
+  25 s nach dem Start fallen weg. Vorfälle meldet die Rennleitung erst Minuten später. Seit Mitte 2026
+  nennt sie die Uhrzeit, davor schätzt die App die Runde und schreibt „ca.“ dazu. In einer Prüfung an 28
+  Vorfällen war die Runde 20-mal eindeutig, davon 16-mal richtig. Die übrigen zeigt sie ohne Replay.
 - **Die 3D-Strecke ist nur so genau wie die Daten.** Verlauf und Höhen sind echt: Zwei Fahrer weichen in
   der Höhe meist nur wenige Zentimeter voneinander ab, und die Brücke in Suzuka entsteht von selbst.
   Die Fahrlinie ist geschätzt und für beide gleich. Fahren die Autos dicht beieinander, rückt die App
@@ -83,6 +92,7 @@ Wie genau ist das?
 | `src/f1_replay/sources/base.py` | Schnittstelle, die jede Datenquelle erfüllen muss |
 | `src/f1_replay/sources/openf1.py` | OpenF1 abrufen und zwischenspeichern |
 | `src/f1_replay/replay.py` | Strecke, Fahrtverlauf und Abstände berechnen |
+| `src/f1_replay/moments.py` | Überholmanöver, Vorfälle und Strafen finden |
 | `src/f1_replay/terrain.py` | Gelände rund um die Strecke für die 3D-Ansicht |
 | `src/f1_replay/vehicle.py` | Fahrzeugmodell für die 3D-Ansicht, alle Kennwerte stehen oben |
 | `src/f1_replay/server.py` | HTTP-Schnittstelle |

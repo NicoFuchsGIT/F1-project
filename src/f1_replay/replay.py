@@ -519,8 +519,14 @@ class Pick:
         return self.laps[self.number]
 
 
-def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pick) -> dict:
-    """Stellt alles zusammen, was der Browser zum Abspielen braucht (JSON-fähig)."""
+def build_replay(
+    source: DataSource, race_id: str, track: Track, a: Pick, b: Pick, lead: float = 0.0
+) -> dict:
+    """Stellt alles zusammen, was der Browser zum Abspielen braucht (JSON-fähig).
+
+    ``lead`` lässt die Rennsituation so viele Sekunden vor der Ziellinie beginnen.
+    Sonst fehlt bei einem Manöver kurz nach Rundenbeginn der Anlauf.
+    """
     picks = (a, b)
     longest = max(p.timed.duration for p in picks)
     same_lap = a.number == b.number and a.driver != b.driver
@@ -528,6 +534,8 @@ def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pic
     race_end = max(p.timed.end for p in picks)
     gap = abs(a.timed.start - b.timed.start)
     race_possible = same_lap and race_end - race_start <= MAX_LAP
+    if a.number == 1:
+        lead = 0.0  # davor stehen alle in der Startaufstellung
 
     drives = []
     for p in picks:
@@ -536,7 +544,7 @@ def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pic
         if race_possible:
             # Für den Abstand muss bekannt sein, wann der Vordere an der Stelle war,
             # an der der Hintere zu Beginn ist. Das liegt vor dem gezeigten Fenster.
-            start, end = race_start - gap - PAD, race_end + PAD
+            start, end = race_start - lead - gap - PAD, race_end + PAD
         pos = source.positions(race_id, p.driver.number, start, end)
         car = source.car_data(race_id, p.driver.number, start, end)
         if pos.t[0] > p.timed.start + 1 or pos.t[-1] < p.timed.end - 1:
@@ -561,7 +569,7 @@ def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pic
         "cars": [{**_describe(p), "peakG": _peak_g(d, p)} for p, d in zip(picks, drives)],
         "vehicle": vehicle.describe(),
         "ghost": _scene(drives, [p.timed.start for p in picks], longest, picks),
-        "race": _scene(drives, [race_start] * 2, race_end - race_start, picks)
+        "race": _scene(drives, [race_start] * 2, race_end - race_start, picks, lead)
         if race_possible
         else None,
         "charts": _charts(track, drives, picks, distance, lap_times),
@@ -600,9 +608,9 @@ def _peak_g(drive: Drive, p: Pick) -> dict:
     }
 
 
-def _scene(drives: Sequence[Drive], origins, duration: float, picks) -> dict:
+def _scene(drives: Sequence[Drive], origins, duration: float, picks, lead: float = 0.0) -> dict:
     """Beide Autos auf einer gemeinsamen Uhr; ``origins`` ist jeweils deren Nullpunkt."""
-    clock = np.append(np.arange(0, duration, FRAME_STEP), duration)
+    clock = np.append(np.arange(-lead, duration, FRAME_STEP), duration)
     cars = []
     lap_progress = []
     for drive, origin, p in zip(drives, origins, picks):
@@ -637,6 +645,7 @@ def _scene(drives: Sequence[Drive], origins, duration: float, picks) -> dict:
         )
     return {
         "step": FRAME_STEP,
+        "start": -lead,
         "duration": round(float(duration), 3),
         "cars": cars,
         "gap": _r(_gap(drives, origins, picks, clock, lap_progress), 3),

@@ -58,6 +58,15 @@ def test_replay(client):
     assert body["race"] is not None
 
 
+def test_moments_can_be_opened_as_replay(client):
+    (moment,) = client.get("/api/races/1/moments").json()
+    assert (moment["kind"], moment["codes"], moment["outcome"]) == ("incident", ["AAA", "BBB"], "notiert")
+    (a, b), lap = moment["cars"], moment["lap"]
+    body = client.get(f"/api/replay?race=1&a={a}&lap_a={lap}&b={b}&lap_b={lap}&lead=8").json()
+    assert body["race"]["start"] == -8
+    assert 0 < moment["at"] < body["race"]["duration"]
+
+
 @pytest.mark.parametrize(
     ("query", "status", "text"),
     [

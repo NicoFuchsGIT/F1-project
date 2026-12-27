@@ -109,7 +109,7 @@ export class GMeter {
       ctx.beginPath();
       const steps = 12;
       for (let i = steps; i >= 0; i--) {
-        const { gLat, gLong } = scene.car(k, Math.max(t - (i / steps) * TRAIL, 0));
+        const { gLat, gLong } = scene.car(k, Math.max(t - (i / steps) * TRAIL, scene.start));
         ctx.lineTo(...this.at(gLat, gLong));
       }
       ctx.strokeStyle = this.colors.cars[k];

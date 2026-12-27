@@ -4,7 +4,17 @@ import numpy as np
 import pytest
 
 from f1_replay.replay import build_track
-from f1_replay.sources.base import CarData, Driver, Lap, Positions, Race, SourceError
+from f1_replay.sources.base import (
+    CarData,
+    Corner,
+    Driver,
+    Lap,
+    Message,
+    Positions,
+    Race,
+    SourceError,
+    Swap,
+)
 
 T0 = 1_700_000_000.0
 PIT_LAP = 6
@@ -77,6 +87,16 @@ class SyntheticRace:
 
     def laps(self, race_id):
         return list(self._laps)
+
+    def swaps(self, race_id):
+        return [Swap(T0 + 300, 2, 1, 1)]
+
+    def messages(self, race_id):
+        text = "TURN 2 INCIDENT INVOLVING CARS 1 (AAA) AND 2 (BBB) NOTED - CAUSING A COLLISION"
+        return [Message(T0 + 400, 5, text, incident=T0 + 200)]
+
+    def corners(self, race_id):
+        return {2: Corner(100.0, 200.0, 0.2)}
 
     def _times(self, driver, start, end):
         _, t, _ = self.truth[driver]

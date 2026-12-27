@@ -6,11 +6,13 @@ import mimetypes
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from f1_replay.moments import find_moments
 from f1_replay.replay import Pick, TimedLap, build_replay, build_track, selectable, timed_laps
 from f1_replay.sources.base import DataSource, SourceError
 
@@ -82,8 +84,21 @@ def create_app(source: DataSource) -> FastAPI:
             result, key=lambda d: (-max(laps[d["number"]]), list(laps[d["number"]].values())[-1].end)
         )
 
+    @app.get("/api/races/{race_id}/moments")
+    def moments(race_id: int) -> list[dict]:
+        race = str(race_id)
+        return find_moments(
+            source.swaps(race),
+            source.messages(race),
+            laps_of(race),
+            source.corners(race),
+            {driver.number: driver.code for driver in source.drivers(race)},
+        )
+
     @app.get("/api/replay")
-    def replay(race: int, a: int, lap_a: int, b: int, lap_b: int) -> dict:
+    def replay(
+        race: int, a: int, lap_a: int, b: int, lap_b: int, lead: Annotated[int, Query(ge=0, le=15)] = 0
+    ) -> dict:
         if (a, lap_a) == (b, lap_b):
             raise HTTPException(422, "Wähle zwei verschiedene Fahrer oder zwei verschiedene Runden.")
         race_id = str(race)
@@ -97,7 +112,7 @@ def create_app(source: DataSource) -> FastAPI:
             if lap not in laps[number] or not selectable(laps[number][lap]):
                 raise HTTPException(404, f"{driver.name} hat keine vollständige Runde {lap}.")
             picks.append(Pick(driver, laps[number], lap))
-        return build_replay(source, race_id, track_of(race_id), *picks)
+        return build_replay(source, race_id, track_of(race_id), *picks, lead=lead)
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app

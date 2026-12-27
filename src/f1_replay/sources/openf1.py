@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -15,7 +16,17 @@ from urllib.parse import quote
 import httpx
 import numpy as np
 
-from f1_replay.sources.base import CarData, Driver, Lap, Positions, Race, SourceError
+from f1_replay.sources.base import (
+    CarData,
+    Corner,
+    Driver,
+    Lap,
+    Message,
+    Positions,
+    Race,
+    SourceError,
+    Swap,
+)
 
 DRS_OPEN = (10, 12, 14)  # 8 heißt nur: darf gleich öffnen
 BASE_URL = "https://api.openf1.org/v1/"
@@ -23,6 +34,8 @@ FIRST_SEASON = 2023
 MIN_INTERVAL = 0.4  # OpenF1 erlaubt ohne Konto nur wenige Anfragen pro Sekunde
 MAX_ATTEMPTS = 4
 HOUR = 3600.0
+DAY = 24 * HOUR
+CLOCK = re.compile(r"\((\d\d):(\d\d)::?(\d\d)\)\s*$")  # Ortszeit am Ende einer Meldung
 SETTLED_AFTER = 48 * HOUR  # danach ändern sich Renndaten praktisch nicht mehr
 
 
@@ -127,6 +140,57 @@ class OpenF1Source:
             drs=None if np.isnan(drs).all() else np.isin(drs, DRS_OPEN).astype(float),
         )
 
+    def swaps(self, race_id: str) -> list[Swap]:
+        rows = self._get("overtakes", {"session_key": race_id}, self._race_ttl(race_id))
+        swaps = [
+            Swap(
+                t=_timestamp(r["date"]),
+                driver=r["overtaking_driver_number"],
+                other=r["overtaken_driver_number"],
+                position=r["position"],
+            )
+            for r in rows
+        ]
+        return sorted(swaps, key=lambda swap: swap.t)
+
+    def messages(self, race_id: str) -> list[Message]:
+        ttl = self._race_ttl(race_id)
+        rows = self._get("race_control", {"session_key": race_id}, ttl)
+        offset = _utc_offset(self._session(race_id)["gmt_offset"])
+        messages = []
+        for r in rows:
+            t, incident = _timestamp(r["date"]), None
+            if clock := CLOCK.search(r["message"]):
+                hours, minutes, secs = map(int, clock.groups())
+                # Der Vorfall liegt vor der Meldung, notfalls vor Mitternacht.
+                incident = t - (t + offset - hours * 3600 - minutes * 60 - secs) % DAY
+            messages.append(Message(t, r["lap_number"], r["message"].strip(), incident))
+        return sorted(messages, key=lambda message: message.t)
+
+    def corners(self, race_id: str) -> dict[int, Corner]:
+        """Die Kurven kommen von MultiViewer, OpenF1 verweist nur dorthin."""
+        session = self._session(race_id)
+        meetings = self._get("meetings", {"year": session["year"]}, None)
+        url = next(
+            (
+                m.get("circuit_info_url")
+                for m in meetings
+                if m["meeting_key"] == session["meeting_key"]
+            ),
+            None,
+        )
+        if not url:
+            return {}
+        path = self._cache_dir / f"circuit-{hashlib.sha256(url.encode()).hexdigest()[:20]}.json.gz"
+        if (rows := _read_cache(path, None)) is None:
+            try:
+                rows = [self._fetch(url)]
+                _corners(rows[0])
+            except (SourceError, KeyError, TypeError, ValueError):
+                return {}  # Neue Strecken fehlen dort. Es geht auch ohne.
+            _write_cache(path, rows)
+        return _corners(rows[0])
+
     # -- Abruf ----------------------------------------------------------------------
 
     def _samples(self, endpoint, race_id, driver, start, end, fields, optional=()):
@@ -158,11 +222,14 @@ class OpenF1Source:
 
     def _race_ttl(self, race_id: str) -> float | None:
         """Frische Rennen werden noch nachgetragen, ältere bleiben für immer im Cache."""
+        settled = time.time() - _timestamp(self._session(race_id)["date_end"]) > SETTLED_AFTER
+        return None if settled else HOUR
+
+    def _session(self, race_id: str) -> dict:
         session = self._get("sessions", {"session_key": race_id}, None)
         if not session:
             raise SourceError("Dieses Rennen kennt OpenF1 nicht.")
-        settled = time.time() - _timestamp(session[0]["date_end"]) > SETTLED_AFTER
-        return None if settled else HOUR
+        return session[0]
 
     def _get(self, endpoint: str, params: dict, ttl: float | None) -> list[dict]:
         """Holt Zeilen, wenn möglich aus dem Cache. ``ttl=None`` heißt unbegrenzt."""
@@ -260,6 +327,27 @@ def _tyre(stints: list[dict], driver: int, lap: int) -> tuple[str | None, int | 
             age = s["tyre_age_at_start"]
             return s["compound"], None if age is None else age + lap - s["lap_start"] + 1
     return None, None
+
+
+def _corners(circuit: dict) -> dict[int, Corner]:
+    """Rechnet den Streckenplan in Meter und Anteile einer Runde um."""
+    x, y = (np.array(circuit[axis], dtype=float) / 10 for axis in "xy")
+    pieces = np.hypot(np.diff(x, append=x[0]), np.diff(y, append=y[0]))
+    driven = np.cumsum(pieces) - pieces
+    corners = {}
+    for corner in circuit["corners"]:
+        cx, cy = (corner["trackPosition"][axis] / 10 for axis in "xy")
+        nearest = int(np.argmin(np.hypot(x - cx, y - cy)))
+        # Bei "9a" und "9b" zählt die erste.
+        share = float(driven[nearest] / pieces.sum())
+        corners.setdefault(int(corner["number"]), Corner(cx, cy, share))
+    return corners
+
+
+def _utc_offset(text: str) -> int:
+    """"-05:00:00" -> -18000"""
+    hours, minutes, *_ = (int(part) for part in text.lstrip("+-").split(":"))
+    return (-1 if text.startswith("-") else 1) * (hours * 3600 + minutes * 60)
 
 
 def _timestamp(iso: str) -> float:

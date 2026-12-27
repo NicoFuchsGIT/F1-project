@@ -1,7 +1,8 @@
 import { Charts } from "./charts.js";
-import { element, lapTime, metres, seconds, signed, tyre } from "./format.js";
+import { clock, element, lapTime, metres, seconds, signed, tyre } from "./format.js";
 import { GMeter } from "./gmeter.js";
 import { TrackMap } from "./map.js";
+import { MomentList, describe, leadFor, startTime } from "./moments.js";
 import { Scene } from "./scene.js";
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,7 @@ const state = { drivers: [], replay: null, scenes: {}, mode: "ghost", view: "map
 const map = new TrackMap($("map"));
 const charts = new Charts($("charts"), (distance) => seek(scene().timeAt(0, distance)));
 const gMeter = new GMeter($("g-meter"));
+const moments = new MomentList($("moments"), playMoment);
 const cockpits = [...document.querySelectorAll(".cockpit")];
 const scene = () => state.scenes[state.mode];
 // 3D-Ansichten werden erst beim ersten Umschalten geladen.
@@ -101,16 +103,77 @@ function fillLaps(k, wanted) {
   fill($(`lap${k}`), options, wanted);
 }
 
-async function loadReplay(current) {
+/** Lädt die gewählten Runden. Mit ``moment`` springt das Replay dorthin und spielt ab. */
+async function loadReplay(current, moment = null) {
   const [a, lapA, b, lapB] = ["driver0", "lap0", "driver1", "lap1"].map((id) => $(id).value);
   const race = $("race").value;
   const title = `${$("race").selectedOptions[0]?.textContent} ${$("year").value}`;
   $("stage").classList.add("loading");
-  const replay = await api(`replay?race=${race}&a=${a}&lap_a=${lapA}&b=${b}&lap_b=${lapB}`);
+  const replay = await api(`replay?race=${race}&a=${a}&lap_a=${lapA}&b=${b}&lap_b=${lapB}${moment ? `&lead=${leadFor(moment)}` : ""}`);
   if (!current()) return;
   const query = new URLSearchParams({ year: $("year").value, race, a, lapA, b, lapB });
   history.replaceState(null, "", `?${query}`);
+  if (moment && replay.race) state.mode = "race";
   show(replay, title);
+  showMoment(moment);
+  if (!moment) return;
+  seek(startTime(moment, scene(), replay.track));
+  setPlaying(true);
+  // Auf schmalen Schirmen liegt das Bild sonst unter der Auswahl.
+  if (matchMedia("(max-width: 1050px)").matches) $("stage").scrollIntoView({ behavior: "smooth" });
+}
+
+// -- Rennmomente -------------------------------------------------------------------------
+
+let momentsOf = null; // Rennen, dessen Momente geladen sind
+
+async function openMoments(open) {
+  $("moments").hidden = !open;
+  $("moments-toggle").setAttribute("aria-expanded", open);
+  const race = $("race").value;
+  if (!open || momentsOf === race) return;
+  moments.wait();
+  await busy("Lädt …", async (current) => {
+    const found = await api(`races/${race}/moments`);
+    if (!current()) return;
+    moments.load(found, state.drivers);
+    momentsOf = race;
+  });
+  if (momentsOf !== race) openMoments(false); // Fehler, die Meldung steht oben
+}
+
+/** Ein anderes Rennen ist gewählt: Die alten Momente passen nicht mehr. */
+function forgetMoments() {
+  momentsOf = null;
+  openMoments(false);
+  showMoment(null);
+}
+
+function playMoment(moment) {
+  setPlaying(false);
+  openMoments(false);
+  moments.mark(moment);
+  moment.cars.forEach((number, k) => {
+    $(`driver${k}`).value = number;
+    fillLaps(k, moment.lap);
+  });
+  $("linked").checked = true;
+  busy("Lädt …", (current) => loadReplay(current, moment));
+}
+
+function showMoment(moment) {
+  moments.mark(moment);
+  $("moment-bar").hidden = !moment;
+  if (!moment) return;
+  const { round, title, detail, hint } = describe(moment);
+  $("moment-title").textContent = title;
+  $("moment-detail").textContent = [round, detail, hint].filter(Boolean).join(" · ");
+  updateNeighbours();
+}
+
+function updateNeighbours() {
+  $("moment-previous").disabled = !moments.neighbour(-1);
+  $("moment-next").disabled = !moments.neighbour(1);
 }
 
 // -- Anzeigen ---------------------------------------------------------------------------
@@ -189,6 +252,7 @@ async function setView(view) {
 }
 
 function startScene(t) {
+  $("seek").min = scene().start;
   $("seek").max = scene().duration;
   seek(t);
 }
@@ -281,9 +345,9 @@ function render(elapsed) {
   const codes = state.replay.cars.map((car) => car.code);
   $("gap-value").textContent = `${seconds(Math.abs(gap))} s`;
   $("gap-text").textContent = gap === 0 ? "gleichauf" : `${codes[gap > 0 ? 0 : 1]} vor ${codes[gap > 0 ? 1 : 0]}`;
-  $("clock").textContent = lapTime(state.t, 1);
+  $("clock").textContent = clock(state.t);
   $("seek").value = state.t;
-  $("seek").setAttribute("aria-valuetext", lapTime(state.t, 1));
+  $("seek").setAttribute("aria-valuetext", clock(state.t));
 }
 
 // -- Abspielen --------------------------------------------------------------------------
@@ -305,14 +369,14 @@ function setPlaying(playing) {
   $("play-icon").setAttribute("d", playing ? PAUSE : PLAY);
   $("play").setAttribute("aria-label", playing ? "Pause" : "Abspielen");
   if (playing) {
-    if (state.t >= scene().duration) state.t = 0;
+    if (state.t >= scene().duration) state.t = scene().start;
     previous = null;
     requestAnimationFrame(tick);
   }
 }
 
 function seek(t) {
-  state.t = Math.min(Math.max(t, 0), scene().duration);
+  state.t = Math.min(Math.max(t, scene().start), scene().duration);
   render(0);
 }
 
@@ -366,13 +430,21 @@ document.addEventListener("keydown", (event) => {
 
 // -- Auswahl ------------------------------------------------------------------------------
 
-$("year").addEventListener("change", () =>
+$("year").addEventListener("change", () => {
+  forgetMoments();
   busy("Lädt …", async (current) => {
     await loadRaces(current);
     if (current()) await loadDrivers(current);
-  }),
-);
-$("race").addEventListener("change", () => busy("Lädt …", (current) => loadDrivers(current)));
+  });
+});
+$("race").addEventListener("change", () => {
+  forgetMoments();
+  busy("Lädt …", (current) => loadDrivers(current));
+});
+$("moments-toggle").addEventListener("click", () => openMoments($("moments").hidden));
+$("moments").addEventListener("change", updateNeighbours);
+$("moment-previous").addEventListener("click", () => playMoment(moments.neighbour(-1)));
+$("moment-next").addEventListener("click", () => playMoment(moments.neighbour(1)));
 
 for (const k of [0, 1]) {
   $(`driver${k}`).addEventListener("change", () => {

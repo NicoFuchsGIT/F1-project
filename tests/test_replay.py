@@ -195,6 +195,25 @@ def test_no_cornering_force_in_the_pit_lane(replay):
     assert car["gLat"][5] == 0
 
 
+def test_lead_in_continues_the_lap_before(race, track, replay):
+    laps = {n: timed_laps([lap for lap in race.laps("1") if lap.driver == n]) for n in (1, 2)}
+    drivers = race.drivers("1")
+
+    def scene(lap, **options):
+        picks = [Pick(drivers[n - 1], laps[n], lap) for n in (1, 2)]
+        return build_replay(race, "1", track, *picks, **options)["race"]
+
+    plain, early = scene(4), scene(4, lead=8)
+    assert (plain["start"], early["start"]) == (0, -8)
+    assert len(early["gap"]) == len(plain["gap"]) + 80
+    assert early["duration"] == plain["duration"]
+    before = early["cars"][0]["progress"]
+    assert before[0] < -200 and before[80] == pytest.approx(0, abs=3)
+    assert np.all(np.diff(before) > 0)
+    assert early["gap"][:80] == pytest.approx([plain["gap"][0]] * 80, abs=0.3)
+    assert scene(1, lead=8)["start"] == 0, "vor Runde 1 stehen alle in der Startaufstellung"
+
+
 def test_track_carries_everything_the_3d_view_needs(replay):
     track = replay(1, 4, 2, 4)["track"]
     assert len(track["z"]) == len(track["line"]) == len(track["x"])

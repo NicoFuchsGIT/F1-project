@@ -65,6 +65,33 @@ class CarData:
     drs: np.ndarray | None = None  # 1 bei offenem Heckflügel; None, wenn unbekannt
 
 
+@dataclass(frozen=True)
+class Swap:
+    """Platztausch laut Zeitnahme, auch durch Boxenstopps."""
+
+    t: float  # Unix-Sekunden, nur auf einige Sekunden genau
+    driver: int  # wer den Platz gewinnt
+    other: int  # wer ihn verliert
+    position: int  # der gewonnene Platz
+
+
+@dataclass(frozen=True)
+class Message:
+    """Meldung der Rennleitung im englischen Wortlaut."""
+
+    t: float  # Unix-Sekunden
+    lap: int | None  # Runde, in der sie kam
+    text: str
+    incident: float | None = None  # Unix-Sekunden, falls sie die Uhrzeit des Vorfalls nennt
+
+
+@dataclass(frozen=True)
+class Corner:
+    x: float  # Meter, wie bei ``Positions``
+    y: float
+    share: float  # Anteil der Runde bis zur Kurve, 0..1
+
+
 class DataSource(Protocol):
     def seasons(self) -> list[int]: ...
 
@@ -77,3 +104,11 @@ class DataSource(Protocol):
     def positions(self, race_id: str, driver: int, start: float, end: float) -> Positions: ...
 
     def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData: ...
+
+    def swaps(self, race_id: str) -> list[Swap]: ...
+
+    def messages(self, race_id: str) -> list[Message]: ...
+
+    def corners(self, race_id: str) -> dict[int, Corner]:
+        """Kurven nach ihrer Nummer; leer, wenn unbekannt."""
+        ...

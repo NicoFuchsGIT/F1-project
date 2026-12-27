@@ -1,6 +1,7 @@
 /** Eine Szene (Ghost oder Rennen) an beliebigen Zeitpunkten auslesen. */
 export class Scene {
   constructor(data) {
+    this.start = data.start; // negativ, wenn die Szene schon vor der Ziellinie beginnt
     this.duration = data.duration;
     this.step = data.step;
     this.gap = data.gap;
@@ -10,8 +11,8 @@ export class Scene {
 
   /** Bildindex und Anteil bis zum nächsten Bild; das letzte Bild ist meist kürzer. */
   frame(t) {
-    const i = Math.min(Math.floor(t / this.step + 1e-9), this.last - 1);
-    const begin = i * this.step;
+    const i = Math.min(Math.floor((t - this.start) / this.step + 1e-9), this.last - 1);
+    const begin = this.start + i * this.step;
     const end = i === this.last - 1 ? this.duration : begin + this.step;
     return [i, Math.min(Math.max((t - begin) / (end - begin), 0), 1)];
   }
@@ -51,14 +52,24 @@ export class Scene {
     const row = this.cars[k].progress;
     let low = 0;
     let high = this.last;
-    if (progress <= row[0]) return 0;
+    if (progress <= row[0]) return this.start;
     while (high - low > 1) {
       const mid = (low + high) >> 1;
       if (row[mid] < progress) low = mid;
       else high = mid;
     }
     const u = Math.min((progress - row[low]) / (row[high] - row[low] || 1), 1);
-    return Math.min((low + u) * this.step, this.duration);
+    return Math.min(this.start + (low + u) * this.step, this.duration);
+  }
+
+  /** Alle Führungswechsel: Zeitpunkt und welches Auto danach vorn liegt. */
+  leadChanges() {
+    const changes = [];
+    for (let i = 1; i <= this.last; i++) {
+      if (this.gap[i - 1] > 0 === this.gap[i] > 0) continue;
+      changes.push({ t: this.start + i * this.step, leader: this.gap[i] > 0 ? 0 : 1 });
+    }
+    return changes;
   }
 }
 

@@ -25,9 +25,24 @@
   </fieldset>
   <label class="check"><input type="checkbox" id="linked" checked>Gleiche Runde</label>
   <button id="load" class="primary" type="submit">Vergleichen</button>
+  <button id="moments-toggle" class="toggle" type="button" aria-expanded="false" aria-controls="moments">Rennmomente</button>
 </form>
 
 <p id="message" class="message" role="alert" hidden></p>
+
+<section id="moments" class="moments" aria-label="Rennmomente" hidden>
+  <div class="moments-head">
+    <label class="field driver">Fahrer<select id="moment-driver"></select></label>
+    <div class="segmented" role="radiogroup" aria-label="Art">
+      <label><input type="radio" name="moment-kind" value="" checked><span>Alle</span></label>
+      <label><input type="radio" name="moment-kind" value="pass"><span>Überholmanöver</span></label>
+      <label><input type="radio" name="moment-kind" value="incident"><span>Vorfälle</span></label>
+    </div>
+    <span class="count" role="status"></span>
+  </div>
+  <ol></ol>
+  <p class="caption">Ohne Platzwechsel durch Boxenstopps, beschädigte Autos und das Gedränge direkt nach dem Start.</p>
+</section>
 
 <main id="stage" class="stage" hidden>
   <section class="map-panel" aria-label="Strecke">
@@ -43,6 +58,11 @@
         <label><input type="radio" name="view" value="bench"><span>3D-Vergleich</span></label>
       </div>
     </header>
+    <div id="moment-bar" class="moment-bar" role="group" aria-label="Rennmoment" hidden>
+      <button id="moment-previous" type="button" aria-label="Voriger Moment">‹</button>
+      <div class="what"><span id="moment-title"></span><small id="moment-detail"></small></div>
+      <button id="moment-next" type="button" aria-label="Nächster Moment">›</button>
+    </div>
     <div class="map-body">
       <div id="view-track" class="stage3d" hidden></div>
       <div id="view-bench" class="stage3d" hidden></div>

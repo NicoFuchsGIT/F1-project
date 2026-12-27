@@ -7,6 +7,7 @@ import { canvasTexture, grain } from "./textures.js";
 
 const SUN = new THREE.Vector3(0.5, 0.75, 0.35).normalize();
 const SIDE_BY_SIDE = 1.35; // Meter, die gleichauf fahrende Autos zur Seite rücken
+const CAR_ROOM = HALF_WIDTH - 1.2; // Meter von der Mitte, bei denen die Räder noch auf der Straße sind
 const VERGE = 3; // Meter Böschung neben der Fahrbahn
 const SHOT = 5.5; // Sekunden, die eine TV-Kamera im Bild bleibt
 const HAZE = "#cddbe4";
@@ -256,8 +257,11 @@ export class TrackView extends Stage {
     const aside = { x: state.x - middle.x, y: state.y - middle.y };
     const away = Math.hypot(aside.x, aside.y);
     const onTrack = 1 - smoothstep(0.5, 6, away);
+    // Nebeneinander rücken beide so weit nach innen, dass keines im Gras fährt.
+    const room = CAR_ROOM - Math.abs(shift);
     const path = (s) => {
-      const point = course.beside(s, (course.at(course.line, s) + shift) * onTrack);
+      const line = Math.min(Math.max(course.at(course.line, s), -room), room);
+      const point = course.beside(s, (line + shift) * onTrack);
       return place({ x: point.x + aside.x, y: point.y + aside.y, z: point.z });
     };
     // Über acht Meter gemittelt, sonst dreht das Auto an jedem Streckenpunkt ruckartig.

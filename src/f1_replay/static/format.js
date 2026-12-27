@@ -10,6 +10,9 @@ export function lapTime(seconds, n = 3) {
   return `${minutes}:${rest < 10 ? "0" : ""}${digits(rest, n)}`;
 }
 
+/** Uhr im Replay. Vor der Ziellinie zählt sie rückwärts auf null. */
+export const clock = (t) => (t <= -0.05 ? "−" : "") + lapTime(Math.abs(t), 1);
+
 export const seconds = (value, n = 3) => digits(value, n);
 export const signed = (value, n = 3) => (value > 0 ? "+" : value < 0 ? "−" : "±") + digits(Math.abs(value), n);
 export const metres = (value) => `${Math.round(value).toLocaleString("de-DE")} m`;

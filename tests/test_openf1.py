@@ -159,3 +159,41 @@ def _driver():
         "driver_number": 16, "name_acronym": "LEC", "full_name": "Charles LECLERC",
         "broadcast_name": "C LECLERC", "team_name": "Ferrari", "team_colour": "E8002D",
     }
+
+
+def test_messages_carry_the_time_of_the_incident(make):
+    def message(date, text):
+        return {"date": date, "lap_number": 3, "message": text}
+
+    rows = [
+        message("2024-09-01T13:09:06+00:00", "CAR 3 NOTED (15:04:12)"),
+        message("2024-09-01T13:10:00+00:00", "CAR 3 NOTED (15:04::12)"),
+        message("2024-09-01T13:08:00+00:00", "CAR 3 NOTED"),
+        message("2024-09-01T22:01:00+00:00", "CAR 3 NOTED (23:59:00)"),
+    ]
+    source = make({"sessions": [{**SESSION, "gmt_offset": "02:00:00"}], "race_control": rows})
+    messages = source.messages("7")
+    assert [m.incident and m.t - m.incident for m in messages] == [None, 294, 348, 120]
+
+
+def test_corners_come_from_the_circuit_map_or_stay_empty(make):
+    square = {
+        "x": [0, 1000, 1000, 0],
+        "y": [0, 0, 1000, 1000],
+        "corners": [{"number": 1, "trackPosition": {"x": 990, "y": 10}}],
+    }
+    session = {**SESSION, "year": 2024}
+    url = "https://api.multiviewer.app/api/v1/circuits/39/2024"
+    meetings = [{"meeting_key": 70, "circuit_info_url": url}]
+    source = make({"sessions": [session], "meetings": meetings, "2024": square})
+    for _ in range(2):
+        corner = source.corners("7")[1]
+    assert (corner.x, corner.y, corner.share) == (99, 1, 0.25)
+    assert sum(r.url.host == "api.multiviewer.app" for r in source.requests) == 1, "danach aus dem Cache"
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(404), httpx.Response(500), {"corners": None}])
+def test_missing_circuit_map_is_no_error(make, answer):
+    meetings = [{"meeting_key": 70, "circuit_info_url": "https://api.multiviewer.app/x/2024"}]
+    source = make({"sessions": [{**SESSION, "year": 2024}], "meetings": meetings, "2024": answer})
+    assert source.corners("7") == {}
