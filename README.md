@@ -13,7 +13,19 @@ selbst (dann nur als Ghost-Duell).
 
 ## Starten
 
-Voraussetzung ist Python 3.10 oder neuer.
+Voraussetzung ist Python 3.10 oder neuer. Die Zeilen einzeln ausführen.
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/NicoFuchsGIT/F1-project.git
+cd F1-project
+py -m venv .venv
+.\.venv\Scripts\python -m pip install .
+.\.venv\Scripts\f1-replay
+```
+
+macOS und Linux:
 
 ```bash
 git clone https://github.com/NicoFuchsGIT/F1-project.git
@@ -21,14 +33,6 @@ cd F1-project
 python3 -m venv .venv
 .venv/bin/pip install .
 .venv/bin/f1-replay
-```
-
-Unter Windows lauten die letzten drei Zeilen:
-
-```powershell
-py -m venv .venv
-.venv\Scripts\pip install .
-.venv\Scripts\f1-replay
 ```
 
 Der Browser öffnet sich von selbst auf <http://127.0.0.1:8000>. Ein anderer Port geht mit

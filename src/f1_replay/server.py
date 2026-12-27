@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +19,10 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 def create_app(source: DataSource) -> FastAPI:
     app = FastAPI(title="F1 Replay", docs_url=None, redoc_url=None)
+    # Unter Windows kann die Registry .js als text/plain führen. Module lädt der
+    # Browser dann nicht.
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/css", ".css")
 
     @lru_cache(maxsize=16)
     def track_of(race_id: str):

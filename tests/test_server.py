@@ -1,3 +1,5 @@
+import mimetypes
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -53,3 +55,15 @@ def test_source_failure_reaches_the_user(race):
 
     response = TestClient(create_app(Broken())).get("/api/races?year=2024")
     assert (response.status_code, response.json()["detail"]) == (502, "OpenF1 ist nicht erreichbar.")
+
+
+def test_scripts_load_despite_wrong_windows_registry(race):
+    # Unter Windows liest Python Dateitypen aus der Registry. Steht dort text/plain
+    # für .js, verweigert der Browser das Skript und die Seite bleibt leer.
+    before = mimetypes.guess_type("app.js")[0]
+    mimetypes.add_type("text/plain", ".js")
+    try:
+        response = TestClient(create_app(race)).get("/app.js")
+    finally:
+        mimetypes.add_type(before, ".js")
+    assert response.headers["content-type"].startswith("text/javascript")
