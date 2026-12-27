@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from f1_replay.replay import Pick, build_replay, build_track, timed_laps
+from f1_replay.replay import Pick, Track, build_replay, build_track, racing_curvature, timed_laps
 from f1_replay.sources.base import Lap
 
 from conftest import PIT_LAP
@@ -147,6 +147,56 @@ def test_segments_cover_the_lap_and_name_the_faster_car(replay):
         a, b = s["times"]
         if abs(a - b) > 0.012:
             assert s["faster"] == (0 if a < b else 1)
+
+
+def closed_track(x, y):
+    """Gleichmäßig abgetastete Strecke aus einer fein aufgelösten geschlossenen Kurve."""
+    arc = np.concatenate([[0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
+    n = int(arc[-1] / 2)
+    s = np.arange(n) * arc[-1] / n
+    return Track(np.interp(s, arc, x), np.interp(s, arc, y), arc[-1] / n)
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_curvature_of_a_circle(direction):
+    angle = direction * np.linspace(0, 2 * np.pi, 5001)
+    curvature = racing_curvature(closed_track(200 * np.cos(angle), 200 * np.sin(angle)))
+    # Links herum positiv; die Fahrlinie darf bis zu 4,5 m weiter außen liegen.
+    assert np.abs(curvature * direction * 200 - 1).max() < 0.04
+
+
+def test_racing_line_straightens_a_chicane():
+    angle = np.linspace(0, 2 * np.pi, 20001)
+    radius = 400 + 8 * np.exp(-(((angle - np.pi) / 0.06) ** 2))
+    curvature = racing_curvature(closed_track(radius * np.cos(angle), radius * np.sin(angle)))
+    x, y = radius * np.cos(angle), radius * np.sin(angle)
+    heading = np.unwrap(np.arctan2(np.diff(y), np.diff(x)))
+    middle = np.abs(np.diff(heading) / np.hypot(np.diff(x), np.diff(y))[1:]).max()
+    assert np.abs(curvature).max() < 0.5 * middle
+
+
+def test_braking_and_acceleration_match_the_true_drive(race, replay):
+    result = replay(1, 4, 2, 4)
+    for k, number in enumerate((1, 2)):
+        car = result["ghost"]["cars"][k]
+        s, _, speed = race.truth[number]
+        truth = speed * np.gradient(speed, s) / 9.81  # dv/dt = v * dv/ds
+        at = 3 * race.length + np.array(car["progress"]) / result["track"]["length"] * race.length
+        assert np.abs(np.array(car["gLong"]) - np.interp(at, s, truth)).max() < 0.15
+        peaks = result["cars"][k]["peakG"]
+        assert peaks["brake"] == pytest.approx(-truth.min(), abs=0.15)
+        assert peaks["accelerate"] == pytest.approx(truth.max(), abs=0.15)
+
+
+def test_cornering_force_follows_speed_and_radius(track, replay):
+    car = replay(1, 4, 2, 4)["ghost"]["cars"][0]
+    expected = (np.array(car["speed"]) / 3.6) ** 2 * track.curvature_at(np.array(car["progress"])) / 9.81
+    assert np.abs(np.array(car["gLat"]) - expected).max() < 0.25
+
+
+def test_no_cornering_force_in_the_pit_lane(replay):
+    car = replay(1, PIT_LAP, 2, PIT_LAP)["ghost"]["cars"][1]
+    assert car["gLat"][5] == 0
 
 
 def test_result_is_valid_json(replay):

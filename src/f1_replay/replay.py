@@ -18,7 +18,7 @@ Runden hinweg weiter: In Runde n liegt er zwischen (n-1)*L und n*L.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -30,6 +30,9 @@ CHART_STEP = 10.0  # Meter zwischen zwei Diagrammpunkten
 SEGMENT_LENGTH = 200.0  # Zielgröße der eingefärbten Abschnitte in Metern
 EVEN_THRESHOLD = 0.01  # Sekunden; darunter gilt ein Abschnitt als ausgeglichen
 PAD = 3.0  # Sekunden Daten vor und nach dem gezeigten Fenster
+LINE_STEP = 5.0  # Meter zwischen zwei Punkten der geschätzten Fahrlinie
+LINE_ROOM = 4.5  # Meter, die ein Auto von der Streckenmitte abweichen kann
+GRAVITY = 9.81
 MAX_LAP = 600.0  # Sekunden; längere "Runden" sind Unterbrechungen (Rote Flagge)
 MAX_OVERRUN = 30.0  # Sekunden, die das schnellere Auto im Ghost-Duell weiterfährt
 OFF_TRACK = 2.0  # Meter Querabstand, ab dem ein Auto nicht mehr auf der Strecke ist
@@ -115,6 +118,7 @@ class Track:
     y: np.ndarray
     step: float
     sectors: tuple[float, float] | None = None  # Meter bis Ende Sektor 1 und 2
+    curvature: np.ndarray | None = None  # 1/m entlang der Fahrlinie, links positiv
 
     @property
     def length(self) -> float:
@@ -127,6 +131,11 @@ class Track:
             np.interp(s, grid, np.append(self.x, self.x[0])),
             np.interp(s, grid, np.append(self.y, self.y[0])),
         )
+
+    def curvature_at(self, s: np.ndarray) -> np.ndarray:
+        n = len(self.curvature)
+        grid = np.arange(n + 1) * self.length / n
+        return np.interp(np.mod(s, self.length), grid, np.append(self.curvature, self.curvature[0]))
 
     def normal(self, s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Einheitsvektor nach links, quer zur Fahrtrichtung."""
@@ -199,7 +208,42 @@ def _track_from_laps(pos: Positions, car: CarData, group: Sequence[TimedLap]) ->
         one, two = ((place(list(times)) - line) % track.length for times in zip(*splits))
         if 0 < one < two:
             sectors = (one, two)
-    return Track(x=x, y=y, step=track.step, sectors=sectors)
+    track = Track(x=x, y=y, step=track.step, sectors=sectors)
+    return replace(track, curvature=racing_curvature(track))
+
+
+def racing_curvature(track: Track) -> np.ndarray:
+    """Krümmung einer geschätzten Fahrlinie.
+
+    Die Quelle kennt nur die Streckenmitte. Mit deren Krümmung kämen in Suzuka über
+    11 g heraus, weil Fahrer Kurven über die ganze Breite abrunden. Gesucht ist
+    deshalb die Linie mit der kleinsten Krümmung, die höchstens ``LINE_ROOM`` von
+    der Mitte abweicht: ein quadratisches Problem mit Schranken, gelöst mit ADMM.
+    """
+    n = int(round(track.length / LINE_STEP))
+    h = track.length / n
+    s = np.arange(n) * h
+    x, y = track.at(s)
+    nx, ny = track.normal(s)
+    eye = np.eye(n)
+    bend = (np.roll(eye, 1, axis=1) - 2 * eye + np.roll(eye, -1, axis=1)) / h**2
+    ax, ay = bend * nx, bend * ny
+    hessian = ax.T @ ax + ay.T @ ay
+    gradient = ax.T @ (bend @ x) + ay.T @ (bend @ y)
+    rho = np.trace(hessian) / n * 2e-4
+    inverse = np.linalg.inv(hessian + rho * eye)
+    offset, dual = np.zeros(n), np.zeros(n)
+    for _ in range(400):
+        free = inverse @ (rho * (offset - dual) - gradient)
+        offset = np.clip(free + dual, -LINE_ROOM, LINE_ROOM)
+        dual += free - offset
+    x, y = x + offset * nx, y + offset * ny
+
+    # Kreis durch drei Punkte im Abstand von je 15 m.
+    x0, y0, x1, y1 = np.roll(x, 3), np.roll(y, 3), np.roll(x, -3), np.roll(y, -3)
+    cross = (x - x0) * (y1 - y0) - (y - y0) * (x1 - x0)
+    sides = np.hypot(x - x0, y - y0) * np.hypot(x1 - x, y1 - y) * np.hypot(x1 - x0, y1 - y0)
+    return 2 * cross / np.maximum(sides, 1e-9)
 
 
 def _closed_line(x: np.ndarray, y: np.ndarray) -> Track:
@@ -323,6 +367,8 @@ class Drive:
     t: np.ndarray
     progress: np.ndarray  # streng steigend
     aside: tuple[np.ndarray, np.ndarray]  # Versatz neben die Linie (Boxengasse), x und y
+    g_long: np.ndarray  # g, positiv beim Beschleunigen
+    g_lat: np.ndarray  # g, positiv in Linkskurven
     car: CarData
 
     def progress_at(self, t):
@@ -345,13 +391,10 @@ def _aside(track, pos, raw, offset, progress) -> tuple[np.ndarray, np.ndarray]:
     way = np.maximum.accumulate(raw) + np.arange(len(raw)) * 1e-6
     off_track = np.interp(progress, way, np.abs(offset)) > OFF_TRACK
     x, y = track.at(progress)
-    reach = np.arange(-30, 31)
-    kernel = np.exp(-0.5 * (reach / 10) ** 2)  # Stützstellen alle 0,05 s, Sigma 0,5 s
-    kernel /= kernel.sum()
 
     def smooth(own: np.ndarray, line: np.ndarray) -> np.ndarray:
         shift = np.where(off_track, np.interp(progress, way, own) - line, 0.0)
-        return np.convolve(np.pad(shift, 30, mode="edge"), kernel, mode="valid")
+        return _gauss(shift, sigma=10)  # 0,5 s
 
     return smooth(pos.x, x), smooth(pos.y, y)
 
@@ -391,7 +434,24 @@ def build_drive(
 
     # Ein stehendes Auto darf durch Messrauschen nicht rückwärts rollen.
     progress = np.maximum.accumulate(progress) + np.arange(len(t)) * 1e-6
-    return Drive(track, t, progress, _aside(track, pos, raw, offset, progress), car)
+    aside = _aside(track, pos, raw, offset, progress)
+    return Drive(track, t, progress, aside, *_g_forces(track, t, progress, aside, car), car)
+
+
+def _g_forces(track, t, progress, aside, car) -> tuple[np.ndarray, np.ndarray]:
+    """Längs aus der Änderung des Speeds, quer aus Speed und Krümmung der Fahrlinie."""
+    speed = _gauss(np.interp(t, car.t, car.speed) / 3.6, sigma=4)  # 0,2 s
+    lateral = speed**2 * track.curvature_at(progress) / GRAVITY
+    # Neben der Strecke gilt ihre Krümmung nicht; beim Boxentempo ist der Wert klein.
+    lateral[np.hypot(*aside) > OFF_TRACK] = 0.0
+    return np.gradient(speed, t) / GRAVITY, _gauss(lateral, sigma=2)
+
+
+def _gauss(v: np.ndarray, sigma: float) -> np.ndarray:
+    """Gauß-Glättung einer gleichmäßig abgetasteten Reihe, ``sigma`` in Stützstellen."""
+    n = int(np.ceil(3 * sigma))
+    kernel = np.exp(-0.5 * (np.arange(-n, n + 1) / sigma) ** 2)
+    return np.convolve(np.pad(v, n, mode="edge"), kernel / kernel.sum(), mode="valid")
 
 
 def _running_median(v: np.ndarray, width: int) -> np.ndarray:
@@ -466,7 +526,7 @@ def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pic
             "length": round(track.length, 1),
             "sectors": [round(s, 1) for s in track.sectors] if track.sectors else None,
         },
-        "cars": [_describe(p) for p in picks],
+        "cars": [{**_describe(p), "peakG": _peak_g(d, p)} for p, d in zip(picks, drives)],
         "ghost": _scene(drives, [p.timed.start for p in picks], longest, picks),
         "race": _scene(drives, [race_start] * 2, race_end - race_start, picks)
         if race_possible
@@ -492,6 +552,21 @@ def _describe(p: Pick) -> dict:
     }
 
 
+def _peak_g(drive: Drive, p: Pick) -> dict:
+    """Höchstwerte der Runde, die mindestens 0,3 s anlagen. Das blendet Ausreißer aus."""
+    lap = (drive.t >= p.timed.start) & (drive.t <= p.timed.end)
+
+    def held(v: np.ndarray) -> float:
+        windows = np.lib.stride_tricks.sliding_window_view(v[lap], 7)
+        return round(max(float(windows.min(axis=1).max()), 0.0), 1)
+
+    return {
+        "brake": held(-drive.g_long),
+        "accelerate": held(drive.g_long),
+        "corner": held(np.abs(drive.g_lat)),
+    }
+
+
 def _scene(drives: Sequence[Drive], origins, duration: float, picks) -> dict:
     """Beide Autos auf einer gemeinsamen Uhr; ``origins`` ist jeweils deren Nullpunkt."""
     clock = np.append(np.arange(0, duration, FRAME_STEP), duration)
@@ -514,6 +589,8 @@ def _scene(drives: Sequence[Drive], origins, duration: float, picks) -> dict:
                 "throttle": _r(np.interp(t, drive.car.t, drive.car.throttle), 0),
                 "brake": _r(drive.car.brake[held], 0),
                 "gear": _r(drive.car.gear[held], 0),
+                "gLong": _r(np.interp(t, drive.t, drive.g_long), 2),
+                "gLat": _r(np.interp(t, drive.t, drive.g_lat), 2),
             }
         )
     return {

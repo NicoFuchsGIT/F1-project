@@ -109,8 +109,10 @@ class OpenF1Source:
         return Positions(t=t, x=cols["x"] / 10, y=cols["y"] / 10)
 
     def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData:
-        fields = ("speed", "throttle", "brake", "n_gear")
+        fields = ("speed", "throttle", "brake", "n_gear", "rpm")
         t, cols = self._samples("car_data", race_id, driver, start, end, fields)
+        fresh = _fresh(t, cols)
+        t, cols = t[fresh], {name: values[fresh] for name, values in cols.items()}
         return CarData(
             t=t,
             speed=cols["speed"],
@@ -222,6 +224,23 @@ def _write_cache(path: Path, rows: list[dict]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(gzip.compress(json.dumps(rows).encode(), compresslevel=5))
     tmp.replace(path)
+
+
+def _fresh(t: np.ndarray, cols: dict[str, np.ndarray]) -> np.ndarray:
+    """Erkennt hängende Messwerte: Bei Funklücken wiederholt der Sender den letzten.
+
+    In Fahrt ändert sich die Drehzahl ständig, eine exakte Wiederholung aller Werte
+    ist also keine Messung. Steht das Auto oder bleibt es länger dabei, zählt sie.
+    """
+    keep = np.ones(len(t), dtype=bool)
+    last = 0
+    for i in range(1, len(t)):
+        same = all(values[i] == values[last] for values in cols.values())
+        if same and cols["speed"][i] > 0 and t[i] - t[last] < 1.0:
+            keep[i] = False
+        else:
+            last = i
+    return keep
 
 
 def _tyre(stints: list[dict], driver: int, lap: int) -> tuple[str | None, int | None]:

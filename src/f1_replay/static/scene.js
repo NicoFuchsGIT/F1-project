@@ -33,6 +33,8 @@ export class Scene {
       throttle: mix(car.throttle),
       brake: car.brake[i],
       gear: car.gear[i],
+      gLong: mix(car.gLong),
+      gLat: mix(car.gLat),
     };
   }
 

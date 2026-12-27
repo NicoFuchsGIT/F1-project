@@ -70,6 +70,19 @@ def test_time_window_is_sent_in_openf1_syntax(make):
     assert "date%3C=2024-09-01T13:01:00.000" in query
 
 
+def test_stuck_readings_are_dropped_but_standstill_is_kept(make):
+    def reading(second, speed, rpm):
+        date = f"2024-09-01T13:00:{second:06.3f}+00:00"
+        return {"date": date, "speed": speed, "rpm": rpm, "throttle": 0, "brake": 100, "n_gear": 4}
+
+    braking = [reading(i * 0.25, 300 - 10 * i, 11000 - i) for i in range(12)]
+    stuck = [reading(3.0 + i * 0.25, 190, 10989) for i in range(3)]
+    stopped = [reading(4.0 + i * 0.25, 0, 5000) for i in range(3)]
+    source = make({"sessions": [SESSION], "car_data": braking + stuck + stopped})
+    speed = source.car_data("7", 16, 1725195600, 1725195660).speed.tolist()
+    assert speed == [300 - 10 * i for i in range(12)] + [0, 0, 0]
+
+
 def test_no_samples_gives_a_readable_error(make):
     source = make({"sessions": [SESSION], "location": httpx.Response(404, json={"detail": "none"})})
     with pytest.raises(SourceError, match="andere Runde"):

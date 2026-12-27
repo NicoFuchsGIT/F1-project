@@ -1,5 +1,6 @@
 import { Charts } from "./charts.js";
 import { element, lapTime, metres, seconds, signed, tyre } from "./format.js";
+import { GMeter } from "./gmeter.js";
 import { TrackMap } from "./map.js";
 import { Scene } from "./scene.js";
 
@@ -10,6 +11,7 @@ const PAUSE = "M6 4h4v16H6zM14 4h4v16h-4z";
 const state = { drivers: [], replay: null, scenes: {}, mode: "ghost", t: 0, playing: false, speed: 1 };
 const map = new TrackMap($("map"));
 const charts = new Charts($("charts"), (distance) => seek(scene().timeAt(0, distance)));
+const gMeter = new GMeter($("g-meter"));
 const cockpits = [...document.querySelectorAll(".cockpit")];
 const scene = () => state.scenes[state.mode];
 
@@ -126,6 +128,8 @@ function show(replay, title) {
     $(`legend${k}`).textContent = car.code;
     $(`follow${k}`).textContent = `${car.code} folgen`;
     buildCockpit(cockpits[k], car);
+    $(`g-code${k}`).textContent = car.short;
+    for (const [kind, value] of Object.entries(car.peakG)) $(`g-${kind}${k}`).textContent = `${seconds(value, 1)} g`;
   });
   buildTables(replay);
 
@@ -139,6 +143,12 @@ function show(replay, title) {
   map.load(replay.track, replay.segments, cars);
   $("map").setAttribute("aria-label", `Strecke mit ${cars[0].name} und ${cars[1].name}`);
   charts.load(replay.charts, replay.track, cars);
+  // Nur die eigene Runde: Im Ghost-Duell fährt das schnellere Auto danach noch weiter.
+  gMeter.load(
+    state.scenes.ghost.cars.map(({ gLat, gLong }, k) =>
+      gLat.map((lateral, i) => [lateral, gLong[i]]).slice(0, Math.ceil(cars[k].lapTime / replay.ghost.step)),
+    ),
+  );
   startScene(0);
 }
 
@@ -221,12 +231,14 @@ function render(elapsed) {
   const now = [scene().car(0, state.t), scene().car(1, state.t)];
   map.draw(now, elapsed);
   charts.setProgress(now.map((car) => car.progress));
+  gMeter.draw(scene(), state.t);
   now.forEach((car, k) => {
     const { speed, gear, gasBar, brakeBar } = cockpits[k].parts;
     speed.textContent = Math.round(car.speed);
     gear.textContent = car.gear || "N";
     gasBar.style.width = `${car.throttle}%`;
     brakeBar.style.width = car.brake ? "100%" : "0";
+    $(`g-now${k}`).textContent = `${seconds(Math.hypot(car.gLat, car.gLong), 1)} g`;
   });
   const gap = Math.round(scene().gapAt(state.t) * 1000) / 1000;
   const codes = state.replay.cars.map((car) => car.code);

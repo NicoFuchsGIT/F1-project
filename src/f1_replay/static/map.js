@@ -1,3 +1,5 @@
+import { fitCanvas, onThemeChange, readColors } from "./theme.js";
+
 const CAR_LENGTH = 5.5; // Meter
 const LANE = 2.6; // Meter, symbolischer Versatz von der Linie
 const ROAD = 13; // Meter, symbolische Breite
@@ -11,20 +13,11 @@ export class TrackMap {
     this.camera = "all";
     this.view = null;
     new ResizeObserver(() => this.resize()).observe(canvas);
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      this.readColors();
+    onThemeChange(() => {
+      this.colors = readColors();
       this.redraw();
     });
-    this.readColors();
-  }
-
-  readColors() {
-    const style = getComputedStyle(document.documentElement);
-    this.colors = {};
-    for (const name of ["panel", "line", "ink", "ink-2", "asphalt", "even", "a", "b"]) {
-      this.colors[name] = style.getPropertyValue(`--${name}`).trim();
-    }
-    this.colors.cars = [this.colors.a, this.colors.b];
+    this.colors = readColors();
   }
 
   load(track, segments, cars) {
@@ -49,11 +42,7 @@ export class TrackMap {
   }
 
   resize() {
-    const ratio = devicePixelRatio || 1;
-    this.width = this.canvas.clientWidth;
-    this.height = this.canvas.clientHeight;
-    this.canvas.width = Math.round(this.width * ratio);
-    this.canvas.height = Math.round(this.height * ratio);
+    [this.width, this.height] = fitCanvas(this.canvas);
     if (!this.track || !this.width) return;
     this.angle = bestAngle(this.track, this.width, this.height);
     this.overview = this.fit(this.width, this.height, 44);

@@ -75,6 +75,20 @@
       <article class="cockpit" data-car="0"></article>
       <article class="cockpit" data-car="1"></article>
     </div>
+    <div class="forces">
+      <canvas id="g-meter" role="img" aria-label="g-Kräfte beider Autos"></canvas>
+      <table class="g-table">
+        <caption>g-Kräfte</caption>
+        <thead><tr><td></td><th scope="col"><i class="key" data-car="0"></i><span id="g-code0"></span></th><th scope="col"><i class="key" data-car="1"></i><span id="g-code1"></span></th></tr></thead>
+        <tbody>
+          <tr class="g-now"><th scope="row">Jetzt</th><td id="g-now0"></td><td id="g-now1"></td></tr>
+          <tr><th scope="row">Max. Bremsen</th><td id="g-brake0"></td><td id="g-brake1"></td></tr>
+          <tr><th scope="row">Max. Kurve</th><td id="g-corner0"></td><td id="g-corner1"></td></tr>
+          <tr><th scope="row">Max. Beschl.</th><td id="g-accelerate0"></td><td id="g-accelerate1"></td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="3">Berechnet aus Speed und geschätzter Fahrlinie</td></tr></tfoot>
+      </table>
+    </div>
     <div id="charts" class="charts"></div>
     <details class="table-view">
       <summary>Zeiten als Tabelle</summary>

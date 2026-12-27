@@ -126,8 +126,19 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 200px; text-wrap: b
 .meter div { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .meter div i { display: block; height: 100%; background: var(--car); transform-origin: left; }
 
+/* g-Kräfte */
+.forces { display: flex; align-items: center; gap: 16px; }
+#g-meter { width: 162px; height: 162px; flex: none; }
+.g-table { flex: 1; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.g-table caption { text-align: left; font-weight: 600; font-size: 12px; padding-bottom: 2px; }
+.g-table th, .g-table td { padding: 1px 0 1px 8px; text-align: right; font-weight: 400; white-space: nowrap; }
+.g-table tbody th { text-align: left; color: var(--ink-2); padding-left: 0; }
+.g-table .key { width: 10px; margin-right: 4px; }
+.g-table .g-now td { font-weight: 600; font-size: 16px; }
+.g-table tfoot td { padding-left: 0; text-align: left; color: var(--ink-2); font-size: 11px; white-space: normal; padding-top: 4px; line-height: 1.3; }
+
 /* Diagramme */
-.charts { position: relative; flex: 1; min-height: 420px; }
+.charts { position: relative; flex: 1; min-height: 345px; }
 .charts svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
 .charts text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .charts .name { fill: var(--ink); font-weight: 600; font-size: 12px; }
@@ -165,6 +176,10 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 200px; text-wrap: b
   .field, .side { width: 100%; }
   .side { display: grid; grid-template-columns: 1fr 1fr; }
   .side legend { float: none; padding-bottom: 2px; }
+  .forces { gap: 10px; }
+  #g-meter { width: 142px; height: 142px; }
+  .g-table { font-size: 12px; }
+  .g-table .g-now td { font-size: 14px; }
   .picker select { width: 100%; }
   .field.year { width: 84px; }
   .field.race { width: auto; flex: 1; }
