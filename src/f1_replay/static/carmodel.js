@@ -201,10 +201,9 @@ export class CarModel {
     const visor = this.add(new THREE.SphereGeometry(0.138, 32, 12, Math.PI * 0.68, Math.PI * 0.64, 1.15, 0.55), "visor");
     visor.scale.copy(helmet.scale);
     visor.position.copy(helmet.position);
-    visor.rotation.y = Math.PI;
     this.add(
       tube(
-        [[-0.22, 0.72, -0.27], [0.1, 0.83, -0.29], [0.5, 0.86, -0.2], [0.74, 0.845, 0], [0.5, 0.86, 0.2], [0.1, 0.83, 0.29], [-0.22, 0.72, 0.27]],
+        [[-0.48, 0.56, -0.25], [-0.22, 0.72, -0.28], [0.1, 0.83, -0.29], [0.5, 0.86, -0.2], [0.74, 0.845, 0], [0.5, 0.86, 0.2], [0.1, 0.83, 0.29], [-0.22, 0.72, 0.28], [-0.48, 0.56, 0.25]],
         0.027,
       ),
       "carbon",
