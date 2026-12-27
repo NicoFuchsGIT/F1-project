@@ -1,18 +1,23 @@
 # F1 Replay
 
-Zwei Formel-1-Autos in einer Rennrunde vergleichen, animiert aus der Vogelperspektive.
+Zwei Formel-1-Autos in einer Runde vergleichen, aus Rennen, Sprint oder Qualifying, animiert aus der
+Vogelperspektive oder in 3D.
 
 - **Ghost-Duell:** Beide starten gleichzeitig an der Ziellinie. Man sieht, wo wer Zeit gewinnt.
 - **Rennsituation:** Beide fahren mit dem echten Abstand aus dem Rennen.
-- **Rennmomente:** Liste der Überholmanöver, Vorfälle und Strafen eines Rennens. Ein Klick spielt die
-  Stelle ab, sechs Sekunden vorher geht es los.
+- **Rennmomente:** Liste der Überholmanöver, Vorfälle und Strafen eines Rennens oder Sprints. Ein Klick
+  spielt die Stelle ab, sechs Sekunden vorher geht es los.
+- **Qualifying:** Ergebnis mit den Bestzeiten aus Q1, Q2 und Q3, auch für das Sprint-Qualifying. Zwei
+  Zeiten anklicken, und beide Runden laufen als Ghost-Duell.
+- **Teamfarben:** Autos, Schilder, Strecke und Diagramme tragen die Farben der Teams. Sind sich zwei zu
+  ähnlich, etwa bei Teamkollegen, wird Auto B heller oder dunkler.
 - **Karte:** die ganze Strecke oder eine Nahansicht, die einem Auto folgt.
 - **3D-Strecke:** die Runde auf der echten Strecke mit ihren Höhen, aus der Verfolgerkamera oder von
   TV-Kameras am Rand.
 - **3D-Vergleich:** beide Autos nebeneinander, mit simulierter Federung, Radlast und Abtrieb.
 - **g-Kräfte:** Bremsen, Beschleunigen und Kurven als Punkt im Kreis, dazu die Höchstwerte der Runde.
 - **Werte:** Abstand, Speed, Gang, Gas und Bremse live, dazu Diagramme über die Runde. Die Strecke
-  ist in der Farbe des Fahrers eingefärbt, der im jeweiligen Abschnitt schneller war.
+  ist in der Farbe des Autos eingefärbt, das im jeweiligen Abschnitt schneller war.
 
 Verglichen werden zwei Fahrer in derselben Runde, in verschiedenen Runden oder ein Fahrer mit sich
 selbst (dann nur als Ghost-Duell).
@@ -51,17 +56,25 @@ Ein Klick in ein Diagramm springt an diese Stelle der Strecke.
 
 ## Daten
 
-Die Daten kommen von [OpenF1](https://openf1.org), ohne Konto und für Rennen ab 2023. Geladene Runden
+Die Daten kommen von [OpenF1](https://openf1.org), ohne Konto und ab der Saison 2023. Geladene Runden
 liegen in `~/.cache/f1-replay` (änderbar über `F1_REPLAY_CACHE`) und öffnen sich danach sofort.
 Während einer laufenden F1-Session sperrt OpenF1 den freien Zugriff. Wo welche Kurve liegt, kommt von
 [MultiViewer](https://multiviewer.app). Fehlt eine Strecke dort, geht alles bis auf die Schätzung von
 Vorfällen.
+
+Einzelne Sessions haben bei OpenF1 Lücken und lassen sich nicht abspielen, etwa das Qualifying in Baku
+2025 und das Rennen in Monaco 2026.
 
 Wie genau ist das?
 
 - **An der Ziellinie exakt.** Der Abstand ist dort auf die offiziellen Rundenzeiten geeicht, an den
   Sektorgrenzen auf die offiziellen Sektorzeiten, sofern diese in sich stimmig sind.
 - **Dazwischen auf etwa 0,1 s.** Positionen gibt es nur rund viermal pro Sekunde.
+- **Im Qualifying zählt das offizielle Ergebnis.** Die Liste enthält schnelle Runden bis 10 % über der
+  eigenen Bestzeit des Abschnitts, gestrichene sind markiert. In 27 geprüften Qualifyings fand sich jede
+  offizielle Bestzeit in den Daten wieder. Die Startzeit einer einzelnen Runde ist nur auf 0,2 s genau,
+  die App stellt sie nach den Positionen. Bremspunkte liegen danach noch etwa 4 m auseinander, ohne dass
+  es am Fahrer liegt.
 - **Seitlich gar nicht.** Die Quelle kennt nur die Position entlang der Strecke. Ideallinien oder wer
   innen fährt, lässt sich nicht ablesen. Links und rechts im Bild ist symbolisch.
 - **g-Kräfte sind berechnet, nicht gemessen.** Bremsen und Beschleunigen folgen aus dem Speed. Für die
@@ -74,6 +87,8 @@ Wie genau ist das?
   25 s nach dem Start fallen weg. Vorfälle meldet die Rennleitung erst Minuten später. Seit Mitte 2026
   nennt sie die Uhrzeit, davor schätzt die App die Runde und schreibt „ca.“ dazu. In einer Prüfung an 28
   Vorfällen war die Runde 20-mal eindeutig, davon 16-mal richtig. Die übrigen zeigt sie ohne Replay.
+- **Die Lackierungen sind angelehnt, nicht nachgebaut.** Farben ohne Logos und Sponsoren, von Hand in
+  `liveries.py` festgelegt und so gewählt, dass sich die Teams unterscheiden. Sondermodelle fehlen.
 - **Die 3D-Strecke ist nur so genau wie die Daten.** Verlauf und Höhen sind echt: Zwei Fahrer weichen in
   der Höhe meist nur wenige Zentimeter voneinander ab, und die Brücke in Suzuka entsteht von selbst.
   Die Fahrlinie ist geschätzt und für beide gleich. Fahren die Autos dicht beieinander, rückt die App
@@ -93,6 +108,8 @@ Wie genau ist das?
 | `src/f1_replay/sources/openf1.py` | OpenF1 abrufen und zwischenspeichern |
 | `src/f1_replay/replay.py` | Strecke, Fahrtverlauf und Abstände berechnen |
 | `src/f1_replay/moments.py` | Überholmanöver, Vorfälle und Strafen finden |
+| `src/f1_replay/qualifying.py` | Runden nach Q1 bis Q3 ordnen, Bestzeiten, gestrichene Zeiten |
+| `src/f1_replay/liveries.py` | Farben der Teams |
 | `src/f1_replay/terrain.py` | Gelände rund um die Strecke für die 3D-Ansicht |
 | `src/f1_replay/vehicle.py` | Fahrzeugmodell für die 3D-Ansicht, alle Kennwerte stehen oben |
 | `src/f1_replay/server.py` | HTTP-Schnittstelle |

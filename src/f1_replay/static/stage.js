@@ -59,7 +59,7 @@ export class Stage {
     const colors = readColors();
     this.models = replay.cars.map((car, k) => {
       this.labels[k].textContent = car.code;
-      return new CarModel(colors.cars[k], car.compound);
+      return new CarModel(car.compound);
     });
     this.build();
     this.paint(colors);
@@ -68,7 +68,7 @@ export class Stage {
 
   /** Farben setzen, auch nach einem Wechsel zwischen hell und dunkel. */
   paint(colors) {
-    this.models.forEach((model, k) => model.materials.paint.color.set(colors.cars[k]));
+    this.models.forEach((model, k) => model.setLivery(colors.paint[k]));
   }
 
   /** Federweg in Metern gegenüber dem stehenden Auto. */

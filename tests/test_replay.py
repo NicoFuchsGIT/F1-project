@@ -1,9 +1,10 @@
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from f1_replay.replay import Pick, Track, build_replay, racing_line, timed_laps
+from f1_replay.replay import Pick, Track, build_replay, racing_line, synchronised, timed_laps
 from f1_replay.sources.base import Lap
 
 from conftest import PIT_LAP
@@ -212,6 +213,17 @@ def test_lead_in_continues_the_lap_before(race, track, replay):
     assert np.all(np.diff(before) > 0)
     assert early["gap"][:80] == pytest.approx([plain["gap"][0]] * 80, abs=0.3)
     assert scene(1, lead=8)["start"] == 0, "vor Runde 1 stehen alle in der Startaufstellung"
+
+
+@pytest.mark.parametrize("error", [-0.25, 0.0, 0.25])
+def test_single_lap_is_set_to_the_clock_of_the_measurements(race, track, error):
+    lap = next(lap for lap in race.laps("1") if (lap.driver, lap.number) == (1, 4))
+    s, t, _ = race.truth[1]
+    true_start = float(np.interp(3 * race.length, s, t))
+    timed = timed_laps([replace(lap, start=true_start + error)])
+    pos = race.positions("1", 1, true_start - 3, timed[4].end + 3)
+    car = race.car_data("1", 1, true_start - 3, timed[4].end + 3)
+    assert synchronised(track, pos, car, timed, 4).start == pytest.approx(true_start, abs=0.06)
 
 
 def test_track_carries_everything_the_3d_view_needs(replay):

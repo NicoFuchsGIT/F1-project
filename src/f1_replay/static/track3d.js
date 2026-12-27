@@ -155,10 +155,11 @@ export class TrackView extends Stage {
     for (let i = 0; i <= course.n; i++) {
       while (k < segments.length - 1 && i * course.step > segments[k].to) k++;
       const { faster } = segments[k];
-      const color = new THREE.Color(faster === null ? colors.even : colors.cars[faster]);
-      tint.push(color.r, color.g, color.b, color.r, color.g, color.b);
+      const { r, g, b } = new THREE.Color(colors.road[faster ?? 0]);
+      const opacity = faster === null ? 0 : 1; // gleich schnell: kein Band
+      tint.push(r, g, b, opacity, r, g, b, opacity);
     }
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(tint, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(tint, 4));
     this.speedLine = this.add(geometry, "speed");
   }
 

@@ -144,7 +144,7 @@ export class Charts {
   }
 
   axis() {
-    const step = this.length > 4500 ? 1000 : 500;
+    const step = this.length > 3500 ? 1000 : 500;
     for (let d = 0; d <= this.length; d += step) {
       const anchor = d ? "middle" : "start";
       this.svg.append(svg("text", { x: this.x(d), y: this.bottom + 14, "text-anchor": anchor }, km(d)));

@@ -25,6 +25,7 @@ export class GMeter {
   /** ``laps``: je Auto alle [quer, längs]-Paare seiner Runde. */
   load(laps) {
     this.laps = laps;
+    this.colors = readColors();
     this.resize();
   }
 

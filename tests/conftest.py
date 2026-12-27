@@ -11,7 +11,7 @@ from f1_replay.sources.base import (
     Lap,
     Message,
     Positions,
-    Race,
+    Session,
     SourceError,
     Swap,
 )
@@ -75,27 +75,33 @@ class SyntheticRace:
     def seasons(self):
         return [2024]
 
-    def races(self, year):
-        return [Race("1", year, "Testrennen", "Acht", "2024-01-01T12:00:00+00:00")]
+    def sessions(self, year):
+        return [Session("1", year, "Testrennen", "Acht", "2024-01-01T12:00:00+00:00")]
 
-    def drivers(self, race_id):
+    def session(self, session_id):
+        return self.sessions(2024)[0]
+
+    def results(self, session_id):
+        return []
+
+    def drivers(self, session_id):
         return [
             Driver(1, "AAA", "Anna Alt", "Team A", "#ff0000"),
             Driver(2, "BBB", "Bea Blau", "Team B", "#0000ff"),
             Driver(3, "CCC", "Chris Curz", "Team C", "#00ff00"),
         ]
 
-    def laps(self, race_id):
+    def laps(self, session_id):
         return list(self._laps)
 
-    def swaps(self, race_id):
+    def swaps(self, session_id):
         return [Swap(T0 + 300, 2, 1, 1)]
 
-    def messages(self, race_id):
+    def messages(self, session_id):
         text = "TURN 2 INCIDENT INVOLVING CARS 1 (AAA) AND 2 (BBB) NOTED - CAUSING A COLLISION"
         return [Message(T0 + 400, 5, text, incident=T0 + 200)]
 
-    def corners(self, race_id):
+    def corners(self, session_id):
         return {2: Corner(100.0, 200.0, 0.2)}
 
     def _times(self, driver, start, end):
@@ -105,7 +111,7 @@ class SyntheticRace:
             raise SourceError("keine Daten")
         return grid
 
-    def positions(self, race_id, driver, start, end):
+    def positions(self, session_id, driver, start, end):
         t = self._times(driver, start, end)
         s, st, _ = self.truth[driver]
         progress = np.interp(t, st, s)
@@ -122,7 +128,7 @@ class SyntheticRace:
         z = np.round(self.height(where), 1)
         return Positions(t + jitter, px - dy / norm * aside, py + dx / norm * aside, z)
 
-    def car_data(self, race_id, driver, start, end):
+    def car_data(self, session_id, driver, start, end):
         t = self._times(driver, start, end)
         s, st, speed = self.truth[driver]
         v = np.interp(t, st, speed) * 3.6

@@ -3,17 +3,23 @@ import { clock, element, lapTime, metres, seconds, signed, tyre } from "./format
 import { GMeter } from "./gmeter.js";
 import { TrackMap } from "./map.js";
 import { MomentList, describe, leadFor, startTime } from "./moments.js";
+import { ResultTable, liveryChip } from "./results.js";
 import { Scene } from "./scene.js";
+import { onThemeChange, setLiveries, teamColors } from "./theme.js";
 
 const $ = (id) => document.getElementById(id);
 const PLAY = "M7 4l13 8-13 8z";
 const PAUSE = "M6 4h4v16H6zM14 4h4v16h-4z";
 
-const state = { drivers: [], replay: null, scenes: {}, mode: "ghost", view: "map", t: 0, playing: false, speed: 1 };
+const KINDS = { race: "Rennen", qualifying: "Qualifying", sprint: "Sprint", "sprint-qualifying": "Sprint-Qualifying" };
+const NO_LAPS = "Für diese Session hat OpenF1 keine Rundendaten.";
+
+const state = { weekends: new Map(), session: null, drivers: [], replay: null, scenes: {}, mode: "ghost", view: "map", t: 0, playing: false, speed: 1 };
 const map = new TrackMap($("map"));
 const charts = new Charts($("charts"), (distance) => seek(scene().timeAt(0, distance)));
 const gMeter = new GMeter($("g-meter"));
 const moments = new MomentList($("moments"), playMoment);
+const results = new ResultTable($("results"), comparePair);
 const cockpits = [...document.querySelectorAll(".cockpit")];
 const scene = () => state.scenes[state.mode];
 // 3D-Ansichten werden erst beim ersten Umschalten geladen.
@@ -50,7 +56,7 @@ async function busy(label, task) {
   const ticket = ++latest;
   const current = () => ticket === latest;
   say(null);
-  $("load").disabled = true;
+  $("load").disabled = $("list-toggle").disabled = true;
   $("load").textContent = label;
   try {
     await task(current);
@@ -60,6 +66,7 @@ async function busy(label, task) {
   } finally {
     if (current()) {
       $("load").disabled = false;
+      $("list-toggle").disabled = !state.drivers.length;
       $("load").textContent = "Vergleichen";
       $("stage").classList.remove("loading");
     }
@@ -71,47 +78,100 @@ function fill(select, options, value) {
   if (options.some(([v]) => String(v) === String(value))) select.value = value;
 }
 
-async function loadRaces(current, wanted) {
-  const races = (await api(`races?year=${$("year").value}`)).reverse();
+/** Lädt die Wochenenden einer Saison. ``wanted`` ist die gewünschte Session. */
+async function loadSeason(current, wanted) {
+  const sessions = await api(`sessions?year=${$("year").value}`);
   if (!current()) return;
-  fill($("race"), races.map((r) => [r.id, `${r.name}`]), wanted);
-  if (!races.length) throw new Error("In dieser Saison ist noch kein Rennen gefahren.");
+  state.weekends = new Map();
+  for (const session of sessions) {
+    if (!state.weekends.has(session.weekend)) state.weekends.set(session.weekend, []);
+    state.weekends.get(session.weekend).push(session);
+  }
+  const chosen = sessions.find((s) => s.id === wanted);
+  const weekends = [...state.weekends].reverse(); // das neueste zuerst
+  fill($("race"), weekends.map(([key, [first]]) => [key, first.name]), chosen?.weekend);
+  if (!sessions.length) {
+    state.drivers = [];
+    throw new Error("In dieser Saison ist noch nichts gefahren.");
+  }
+  fillSessions(chosen?.kind);
 }
 
+/** Sessions des gewählten Wochenendes, möglichst wieder dieselbe Art. */
+function fillSessions(kind = state.session?.kind) {
+  const sessions = state.weekends.get($("race").value);
+  const options = Object.keys(KINDS)
+    .map((k) => sessions.find((s) => s.kind === k))
+    .filter(Boolean);
+  fill($("session"), options.map((s) => [s.id, KINDS[s.kind]]), options.find((s) => s.kind === kind)?.id);
+  chooseSession();
+}
+
+function chooseSession() {
+  state.session = state.weekends.get($("race").value).find((s) => s.id === $("session").value);
+  // Im Qualifying fährt jeder für sich: kein gemeinsames Rennen, dafür ein Ergebnis.
+  $("linked-field").hidden = qualifying();
+  $("list-toggle").textContent = qualifying() ? "Ergebnis" : "Rennmomente";
+}
+
+const qualifying = () => state.session?.kind.endsWith("qualifying") ?? false;
+const phaseName = (phase) => `${state.session.kind === "qualifying" ? "Q" : "SQ"}${phase}`;
+const chosenDriver = (k) => state.drivers.find((d) => String(d.number) === $(`driver${k}`).value);
+
 async function loadDrivers(current, wanted) {
-  const drivers = await api(`races/${$("race").value}/drivers`);
+  const drivers = await api(`sessions/${state.session.id}/drivers`);
   if (!current()) return;
-  if (drivers.length < 1) throw new Error("Für dieses Rennen gibt es keine Rundendaten.");
   state.drivers = drivers;
   const options = drivers.map((d) => [d.number, `${d.code} ${d.name}`]);
-  fill($("driver0"), options, wanted?.a ?? drivers[0].number);
+  fill($("driver0"), options, wanted?.a ?? drivers[0]?.number);
   fill($("driver1"), options, wanted?.b ?? drivers[1]?.number);
-  // Ohne Vorgabe: die schnellste Runde des Siegers.
-  const flying = drivers[0].laps.filter((l) => l.number > 1 && !l.pitIn && !l.pitOut);
-  const fastest = (flying.length ? flying : drivers[0].laps).reduce((x, y) => (y.time < x.time ? y : x));
-  $("linked").checked = wanted ? wanted.lapA === wanted.lapB : true;
-  fillLaps(0, wanted?.lapA ?? fastest.number);
-  fillLaps(1, wanted?.lapB ?? fastest.number);
+  $("linked").checked = !qualifying() && (!wanted || wanted.lapA === wanted.lapB);
+  const lap = drivers.length && !qualifying() && fastestLap(drivers[0]);
+  fillLaps(0, wanted?.lapA ?? (lap || bestLap(0)));
+  fillLaps(1, wanted?.lapB ?? (lap || bestLap(1)));
+  colorPicker();
+  if (!drivers.length) throw new Error(NO_LAPS);
+}
+
+/** Schnellste freie Rennrunde. */
+function fastestLap({ laps }) {
+  const flying = laps.filter((l) => l.number > 1 && !l.pitIn && !l.pitOut);
+  return (flying.length ? flying : laps).reduce((x, y) => (y.time < x.time ? y : x)).number;
+}
+
+/** Bestzeit im Qualifying: im gewünschten Abschnitt, sonst im letzten erreichten. */
+function bestLap(k, phase) {
+  const best = chosenDriver(k)?.best ?? [];
+  return (best[phase - 1] ?? best.findLast((b) => b))?.lap;
 }
 
 function fillLaps(k, wanted) {
-  const driver = state.drivers.find((d) => String(d.number) === $(`driver${k}`).value);
-  const options = (driver?.laps ?? []).map((lap) => {
-    const notes = [lapTime(lap.time), tyre(lap.compound), (lap.pitIn || lap.pitOut) && "Box"];
-    return [lap.number, `${lap.number} · ${notes.filter(Boolean).join(" · ")}`];
+  const options = (chosenDriver(k)?.laps ?? []).map((lap) => {
+    const name = lap.phase ? phaseName(lap.phase) : lap.number;
+    const notes = [lapTime(lap.time), tyre(lap.compound), (lap.pitIn || lap.pitOut) && "Box", lap.deleted && "gestrichen"];
+    return [lap.number, [name, ...notes].filter(Boolean).join(" · ")];
   });
   fill($(`lap${k}`), options, wanted);
 }
 
+/** Die Striche neben A und B zeigen schon bei der Auswahl die Farben, die gleich gelten. */
+function colorPicker() {
+  const drivers = [0, 1].map(chosenDriver);
+  const colors = drivers.every(Boolean) ? teamColors(drivers.map((d) => d.livery)).colors : [];
+  document.querySelectorAll(".side").forEach((side, k) => side.style.setProperty("--car", colors[k] ?? ""));
+}
+onThemeChange(colorPicker);
+
 /** Lädt die gewählten Runden. Mit ``moment`` springt das Replay dorthin und spielt ab. */
 async function loadReplay(current, moment = null) {
   const [a, lapA, b, lapB] = ["driver0", "lap0", "driver1", "lap1"].map((id) => $(id).value);
-  const race = $("race").value;
-  const title = `${$("race").selectedOptions[0]?.textContent} ${$("year").value}`;
+  if (!state.drivers.length) throw new Error(NO_LAPS);
+  const { id: session, name, year, kind } = state.session;
+  const title = `${name} ${year}${kind === "race" ? "" : `, ${KINDS[kind]}`}`;
   $("stage").classList.add("loading");
-  const replay = await api(`replay?race=${race}&a=${a}&lap_a=${lapA}&b=${b}&lap_b=${lapB}${moment ? `&lead=${leadFor(moment)}` : ""}`);
+  const replay = await api(`replay?session=${session}&a=${a}&lap_a=${lapA}&b=${b}&lap_b=${lapB}${moment ? `&lead=${leadFor(moment)}` : ""}`);
   if (!current()) return;
-  const query = new URLSearchParams({ year: $("year").value, race, a, lapA, b, lapB });
+  const query = new URLSearchParams({ year, race: session, a, lapA, b, lapB });
   history.replaceState(null, "", `?${query}`);
   if (moment && replay.race) state.mode = "race";
   show(replay, title);
@@ -123,40 +183,59 @@ async function loadReplay(current, moment = null) {
   if (matchMedia("(max-width: 1050px)").matches) $("stage").scrollIntoView({ behavior: "smooth" });
 }
 
-// -- Rennmomente -------------------------------------------------------------------------
+// -- Liste: Rennmomente oder Ergebnis -----------------------------------------------------
 
-let momentsOf = null; // Rennen, dessen Momente geladen sind
+let listed = null; // Session, deren Liste geladen ist
 
-async function openMoments(open) {
-  $("moments").hidden = !open;
-  $("moments-toggle").setAttribute("aria-expanded", open);
-  const race = $("race").value;
-  if (!open || momentsOf === race) return;
+async function openList(open) {
+  $("results").hidden = !open || !qualifying();
+  $("moments").hidden = !open || qualifying();
+  $("list-toggle").setAttribute("aria-expanded", open);
+  const { id } = state.session ?? {};
+  if (!open || listed === id) return;
+  if (qualifying()) {
+    results.load(state.drivers, [1, 2, 3].map(phaseName));
+    listed = id;
+    return;
+  }
   moments.wait();
   await busy("Lädt …", async (current) => {
-    const found = await api(`races/${race}/moments`);
+    const found = await api(`sessions/${id}/moments`);
     if (!current()) return;
     moments.load(found, state.drivers);
-    momentsOf = race;
+    listed = id;
   });
-  if (momentsOf !== race) openMoments(false); // Fehler, die Meldung steht oben
+  if (listed !== id) openList(false); // Fehler, die Meldung steht oben
 }
 
-/** Ein anderes Rennen ist gewählt: Die alten Momente passen nicht mehr. */
-function forgetMoments() {
-  momentsOf = null;
-  openMoments(false);
+/** Eine andere Session ist gewählt: Die alte Liste passt nicht mehr. */
+function forgetList() {
+  listed = null;
+  openList(false);
   showMoment(null);
+}
+
+/** Zwei Zeiten aus dem Ergebnis vergleichen. */
+function comparePair(pair) {
+  setPlaying(false);
+  openList(false);
+  pair.forEach(({ driver, lap }, k) => {
+    $(`driver${k}`).value = driver;
+    fillLaps(k, lap);
+  });
+  colorPicker();
+  busy("Lädt …", loadReplay);
 }
 
 function playMoment(moment) {
   setPlaying(false);
-  openMoments(false);
+  openList(false);
   moments.mark(moment);
   moment.cars.forEach((number, k) => {
     $(`driver${k}`).value = number;
     fillLaps(k, moment.lap);
   });
+  colorPicker();
   $("linked").checked = true;
   busy("Lädt …", (current) => loadReplay(current, moment));
 }
@@ -184,13 +263,17 @@ function show(replay, title) {
   const { cars } = replay;
   // Dieselbe Person mit zwei Runden: Das Kürzel allein wäre mehrdeutig.
   const same = cars[0].code === cars[1].code;
-  for (const car of cars) {
-    car.short = same ? `R${car.lap}` : car.code;
+  const phases = cars.map((car) => car.phase && phaseName(car.phase));
+  const twoPhases = phases[0] !== phases[1];
+  cars.forEach((car, k) => {
+    car.phaseName = phases[k];
+    car.short = !same ? car.code : twoPhases ? phases[k] : `R${car.lap}`;
     if (same) car.code += ` ${car.short}`;
-  }
+  });
 
   const laps = cars[0].lap === cars[1].lap ? `Runde ${cars[0].lap}` : `Runde ${cars[0].lap} gegen ${cars[1].lap}`;
-  $("title").textContent = `${title}, ${laps}`;
+  $("title").textContent = `${title}, ${phases[0] ? (twoPhases ? phases.join(" gegen ") : phases[0]) : laps}`;
+  setLiveries(cars.map((car) => car.livery));
   document.title = `${cars[0].code} gegen ${cars[1].code} · F1 Replay`;
   cars.forEach((car, k) => {
     document.querySelectorAll(`[data-code="${k}"]`).forEach((node) => (node.textContent = car.code));
@@ -202,6 +285,7 @@ function show(replay, title) {
 
   const raceInput = document.querySelector('[name="mode"][value="race"]');
   raceInput.disabled = !replay.race;
+  $("modes").hidden = Boolean(phases[0]);
   $("race-mode").title = replay.race ? "" : "Nur wenn zwei Fahrer dieselbe Runde zeigen";
   if (!replay.race) state.mode = "ghost";
   document.querySelector(`[name="mode"][value="${state.mode}"]`).checked = true;
@@ -258,8 +342,6 @@ function startScene(t) {
 }
 
 function buildCockpit(root, car) {
-  const chip = element("i");
-  chip.style.background = car.teamColor;
   const tyres = tyre(car.compound);
   const meter = (label) => {
     const bar = element("i");
@@ -271,11 +353,11 @@ function buildCockpit(root, car) {
   const gear = element("b");
   root.replaceChildren(
     element("h2", { title: car.name }, car.name),
-    element("div", { className: "team" }, chip, car.team),
+    element("div", { className: "team" }, liveryChip(car.livery), car.team),
     element(
       "div",
-      { className: "lap-info" },
-      [lapTime(car.lapTime), tyres && (car.tyreAge ? `${tyres}, ${car.tyreAge} R.` : tyres)].filter(Boolean).join(" · "),
+      { className: "lap-info", title: car.deleted ? "Diese Zeit wurde gestrichen." : "" },
+      [car.phaseName, lapTime(car.lapTime), car.deleted && "gestrichen", tyres && (car.tyreAge ? `${tyres}, ${car.tyreAge} R.` : tyres)].filter(Boolean).join(" · "),
     ),
     element(
       "div",
@@ -431,23 +513,37 @@ document.addEventListener("keydown", (event) => {
 // -- Auswahl ------------------------------------------------------------------------------
 
 $("year").addEventListener("change", () => {
-  forgetMoments();
+  forgetList();
   busy("Lädt …", async (current) => {
-    await loadRaces(current);
+    await loadSeason(current);
     if (current()) await loadDrivers(current);
   });
 });
 $("race").addEventListener("change", () => {
-  forgetMoments();
+  forgetList();
+  fillSessions();
   busy("Lädt …", (current) => loadDrivers(current));
 });
-$("moments-toggle").addEventListener("click", () => openMoments($("moments").hidden));
+$("session").addEventListener("change", () => {
+  forgetList();
+  chooseSession();
+  busy("Lädt …", (current) => loadDrivers(current));
+});
+$("list-toggle").addEventListener("click", () =>
+  openList($("list-toggle").getAttribute("aria-expanded") !== "true"),
+);
 $("moments").addEventListener("change", updateNeighbours);
 $("moment-previous").addEventListener("click", () => playMoment(moments.neighbour(-1)));
 $("moment-next").addEventListener("click", () => playMoment(moments.neighbour(1)));
 
 for (const k of [0, 1]) {
   $(`driver${k}`).addEventListener("change", () => {
+    colorPicker();
+    if (qualifying()) {
+      // Im selben Abschnitt vergleichen, sofern beide dort gefahren sind.
+      const other = chosenDriver(1 - k).laps.find((lap) => String(lap.number) === $(`lap${1 - k}`).value);
+      return fillLaps(k, bestLap(k, other?.phase));
+    }
     const before = Number($(`lap${k}`).value);
     fillLaps(k, before);
     if (Number($(`lap${k}`).value) === before) return;
@@ -471,6 +567,7 @@ function follow(k) {
 $("picker").addEventListener("submit", (event) => {
   event.preventDefault();
   setPlaying(false);
+  openList(false);
   busy("Lädt …", loadReplay);
 });
 
@@ -482,12 +579,12 @@ busy("Lädt …", async (current) => {
   const years = await api("seasons");
   fill($("year"), years.map((y) => [y, y]), wanted?.year);
   try {
-    await loadRaces(current, wanted?.race);
+    await loadSeason(current, wanted?.race);
   } catch (error) {
     // Vor dem ersten Rennen des Jahres ist die laufende Saison leer.
     if (wanted || years.length < 2) throw error;
     $("year").value = years[1];
-    await loadRaces(current);
+    await loadSeason(current);
   }
   await loadDrivers(current, wanted);
   if (current()) await loadReplay(current);

@@ -159,7 +159,7 @@ class Track:
         return -dy / norm, dx / norm
 
 
-def build_track(source: DataSource, race_id: str, laps: Sequence[Lap]) -> Track:
+def build_track(source: DataSource, session_id: str, laps: Sequence[Lap]) -> Track:
     """Baut die Strecke aus einer schnellen Rennrunde und sauberen Nachbarrunden."""
     by_driver: dict[int, list[Lap]] = {}
     for lap in laps:
@@ -177,15 +177,15 @@ def build_track(source: DataSource, race_id: str, laps: Sequence[Lap]) -> Track:
         start = min(lap.start for lap in group) - PAD
         end = max(lap.end for lap in group) + PAD
         try:
-            pos = source.positions(race_id, driver, start, end)
-            car = source.car_data(race_id, driver, start, end)
+            pos = source.positions(session_id, driver, start, end)
+            car = source.car_data(session_id, driver, start, end)
         except SourceError:
             continue
         inside = (pos.t >= group[0].start) & (pos.t <= group[0].end)
         if inside.sum() < 100 or np.diff(pos.t[inside]).max() > 5:
             continue  # Datenlücke: nächste Runde probieren
         return _track_from_laps(pos, car, group)
-    raise SourceError("Für dieses Rennen fehlen Positionsdaten, um die Strecke zu zeichnen.")
+    raise SourceError("Für diese Session fehlen Positionsdaten, um die Strecke zu zeichnen.")
 
 
 def _clean_group(laps: dict[int, TimedLap], number: int) -> list[TimedLap]:
@@ -428,20 +428,41 @@ def _aside(track, pos, raw, offset, progress) -> tuple[np.ndarray, np.ndarray]:
     return smooth(pos.x, x), smooth(pos.y, y)
 
 
+def _measured(track, pos, car, laps, lap):
+    """Gemessener Fortschritt, noch nicht auf die offiziellen Zeiten geeicht."""
+    raw, offset = project(
+        track, pos, car, anchor_time=laps[lap].start, anchor=(lap - 1) * track.length
+    )
+    # Kurzfristig dem Speed glauben, langfristig den Positionen.
+    t = np.arange(pos.t[0], pos.t[-1], 0.05)
+    residual = _running_median(raw - _driven(car, pos.t, since=pos.t[0]), 5)
+    progress = _driven(car, t, since=pos.t[0]) + _local_linear(pos.t, residual, t, sigma=1.2)
+    return raw, offset, t, progress
+
+
+def synchronised(track: Track, pos: Positions, car: CarData, laps: dict, lap: int) -> TimedLap:
+    """Stellt die Startzeit einer einzelnen Runde nach den Positionen.
+
+    Im Rennen mitteln viele Runden den Fehler der Startzeit weg. Im Qualifying steht jede
+    für sich und läge sonst bis zu 0,2 s neben den Messwerten. Die Bremspunkte wären dann
+    um einige Meter verschoben.
+    """
+    timed = laps[lap]
+    _, _, t, progress = _measured(track, pos, car, laps, lap)
+    progress = np.maximum.accumulate(progress) - (lap - 1) * track.length
+    marks = [(timed.start, 0.0), (timed.end, track.length)]
+    if track.sectors and timed.splits:
+        marks += zip(timed.splits, track.sectors)
+    late = [float(np.interp(s, progress, t)) - at for at, s in marks]
+    return replace(timed, start=timed.start + float(np.median(late)))
+
+
 def build_drive(
     track: Track, pos: Positions, car: CarData, laps: dict[int, TimedLap], lap: int
 ) -> Drive:
     """Verbindet Positionen, Speed und offizielle Zeiten zu einer glatten Fahrt."""
     length = track.length
-    reference = laps[lap]
-    raw, offset = project(
-        track, pos, car, anchor_time=reference.start, anchor=(lap - 1) * length
-    )
-
-    # Kurzfristig dem Speed glauben, langfristig den Positionen.
-    t = np.arange(pos.t[0], pos.t[-1], 0.05)
-    residual = _running_median(raw - _driven(car, pos.t, since=pos.t[0]), 5)
-    progress = _driven(car, t, since=pos.t[0]) + _local_linear(pos.t, residual, t, sigma=1.2)
+    raw, offset, t, progress = _measured(track, pos, car, laps, lap)
 
     # Auf die offiziellen Zeiten eichen. Der Start von Runde 1 taugt nicht dafür:
     # Da stehen die Autos in der Startaufstellung, nicht auf der Linie.
@@ -520,16 +541,23 @@ class Pick:
 
 
 def build_replay(
-    source: DataSource, race_id: str, track: Track, a: Pick, b: Pick, lead: float = 0.0
+    source: DataSource,
+    session_id: str,
+    track: Track,
+    a: Pick,
+    b: Pick,
+    lead: float = 0.0,
+    alone: bool = False,
 ) -> dict:
     """Stellt alles zusammen, was der Browser zum Abspielen braucht (JSON-fähig).
 
     ``lead`` lässt die Rennsituation so viele Sekunden vor der Ziellinie beginnen.
     Sonst fehlt bei einem Manöver kurz nach Rundenbeginn der Anlauf.
+    ``alone``: Jeder fährt für sich wie im Qualifying, eine Rennsituation gibt es nicht.
     """
-    picks = (a, b)
+    picks = [a, b]
     longest = max(p.timed.duration for p in picks)
-    same_lap = a.number == b.number and a.driver != b.driver
+    same_lap = a.number == b.number and a.driver != b.driver and not alone
     race_start = min(p.timed.start for p in picks)
     race_end = max(p.timed.end for p in picks)
     gap = abs(a.timed.start - b.timed.start)
@@ -538,20 +566,23 @@ def build_replay(
         lead = 0.0  # davor stehen alle in der Startaufstellung
 
     drives = []
-    for p in picks:
+    for k, p in enumerate(picks):
         overrun = min(longest - p.timed.duration, MAX_OVERRUN)
         start, end = p.timed.start - PAD, p.timed.end + overrun + PAD
         if race_possible:
             # Für den Abstand muss bekannt sein, wann der Vordere an der Stelle war,
             # an der der Hintere zu Beginn ist. Das liegt vor dem gezeigten Fenster.
             start, end = race_start - lead - gap - PAD, race_end + PAD
-        pos = source.positions(race_id, p.driver.number, start, end)
-        car = source.car_data(race_id, p.driver.number, start, end)
+        pos = source.positions(session_id, p.driver.number, start, end)
+        car = source.car_data(session_id, p.driver.number, start, end)
         if pos.t[0] > p.timed.start + 1 or pos.t[-1] < p.timed.end - 1:
             raise SourceError(
                 f"Die Positionsdaten von {p.driver.name} in Runde {p.number} sind "
                 "unvollständig. Wähle eine andere Runde."
             )
+        if alone:
+            timed = synchronised(track, pos, car, p.laps, p.number)
+            p = picks[k] = replace(p, laps={p.number: timed})
         drives.append(build_drive(track, pos, car, p.laps, p.number))
 
     distance, lap_times = _times_by_distance(track, drives, picks)
@@ -584,7 +615,6 @@ def _describe(p: Pick) -> dict:
         "code": p.driver.code,
         "name": p.driver.name,
         "team": p.driver.team,
-        "teamColor": p.driver.team_color,
         "lap": p.number,
         "lapTime": round(p.timed.duration, 3),
         "sectors": list(lap.sectors),

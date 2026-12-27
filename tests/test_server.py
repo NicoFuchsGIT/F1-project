@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from f1_replay.server import create_app
-from f1_replay.sources.base import SourceError
+from f1_replay.sources.base import Result, Session, SourceError
 
 
 @pytest.fixture(scope="module")
@@ -46,23 +46,68 @@ def test_every_script_import_is_served(client):
 
 
 def test_drivers_in_finishing_order_with_their_laps(client):
-    drivers = client.get("/api/races/1/drivers").json()
+    drivers = client.get("/api/sessions/1/drivers").json()
     assert [d["code"] for d in drivers] == ["AAA", "BBB"], "ohne Runden kein Eintrag"
     pit = {lap["number"]: (lap["pitIn"], lap["pitOut"]) for lap in drivers[1]["laps"]}
     assert (pit[4], pit[5], pit[6]) == ((False, False), (True, False), (False, True))
 
 
 def test_replay(client):
-    body = client.get("/api/replay?race=1&a=1&lap_a=4&b=2&lap_b=4").json()
+    body = client.get("/api/replay?session=1&a=1&lap_a=4&b=2&lap_b=4").json()
     assert [c["code"] for c in body["cars"]] == ["AAA", "BBB"]
     assert body["race"] is not None
 
 
+@pytest.fixture(scope="module")
+def qualifying(race):
+    """Dieselben Fahrten, aber als Qualifying gewertet."""
+
+    class Qualifying(type(race)):
+        def __init__(self):
+            self.__dict__.update(race.__dict__)
+
+        def session(self, session_id):
+            return Session("1", 2024, "Testrennen", "Acht", "", kind="qualifying")
+
+        def messages(self, session_id):
+            return []
+
+        def results(self, session_id):
+            best = {d: min(x.duration for x in self._laps if x.driver == d) for d in (1, 2)}
+            return [Result(2, 1, (best[2], None, None)), Result(1, 2, (best[1], None, None))]
+
+    return TestClient(create_app(Qualifying()))
+
+
+def test_qualifying_is_listed_by_result(qualifying):
+    drivers = qualifying.get("/api/sessions/1/drivers").json()
+    assert [(d["code"], d["position"]) for d in drivers] == [("BBB", 1), ("AAA", 2)]
+    best = drivers[0]["best"][0]
+    assert best["time"] == min(lap["time"] for lap in drivers[0]["laps"])
+    assert best["lap"] in [lap["number"] for lap in drivers[0]["laps"]]
+    assert drivers[0]["best"][1:] == [None, None]
+
+
+def test_qualifying_has_no_race_mode(qualifying):
+    body = qualifying.get("/api/replay?session=1&a=1&lap_a=4&b=2&lap_b=4").json()
+    assert body["race"] is None
+    assert [car["phase"] for car in body["cars"]] == [1, 1]
+    difference = body["cars"][1]["lapTime"] - body["cars"][0]["lapTime"]
+    assert body["ghost"]["gap"][-1] == pytest.approx(difference, abs=0.002)
+
+
+def test_cars_wear_their_team_colours(client):
+    drivers = client.get("/api/sessions/1/drivers").json()
+    body = client.get("/api/replay?session=1&a=1&lap_a=4&b=2&lap_b=4").json()
+    assert [car["livery"]["main"] for car in body["cars"]] == ["#ff0000", "#0000ff"]
+    assert [d["livery"] for d in drivers] == [car["livery"] for car in body["cars"]]
+
+
 def test_moments_can_be_opened_as_replay(client):
-    (moment,) = client.get("/api/races/1/moments").json()
+    (moment,) = client.get("/api/sessions/1/moments").json()
     assert (moment["kind"], moment["codes"], moment["outcome"]) == ("incident", ["AAA", "BBB"], "notiert")
     (a, b), lap = moment["cars"], moment["lap"]
-    body = client.get(f"/api/replay?race=1&a={a}&lap_a={lap}&b={b}&lap_b={lap}&lead=8").json()
+    body = client.get(f"/api/replay?session=1&a={a}&lap_a={lap}&b={b}&lap_b={lap}&lead=8").json()
     assert body["race"]["start"] == -8
     assert 0 < moment["at"] < body["race"]["duration"]
 
@@ -76,7 +121,7 @@ def test_moments_can_be_opened_as_replay(client):
     ],
 )
 def test_impossible_choices_are_explained(client, query, status, text):
-    response = client.get(f"/api/replay?race=1&{query}")
+    response = client.get(f"/api/replay?session=1&{query}")
     assert response.status_code == status
     assert text in response.json()["detail"]
 
@@ -86,10 +131,10 @@ def test_source_failure_reaches_the_user(race):
         def __init__(self):
             pass
 
-        def races(self, year):
+        def sessions(self, year):
             raise SourceError("OpenF1 ist nicht erreichbar.")
 
-    response = TestClient(create_app(Broken())).get("/api/races?year=2024")
+    response = TestClient(create_app(Broken())).get("/api/sessions?year=2024")
     assert (response.status_code, response.json()["detail"]) == (502, "OpenF1 ist nicht erreichbar.")
 
 

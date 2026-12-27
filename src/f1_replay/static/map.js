@@ -21,6 +21,7 @@ export class TrackMap {
   }
 
   load(track, segments, cars) {
+    this.colors = readColors();
     this.track = track;
     this.codes = cars.map((car) => car.code);
     // Punkte je Abschnitt; jeder beginnt mit dem letzten Punkt des vorigen.
@@ -156,8 +157,9 @@ export class TrackMap {
     ctx.stroke();
     ctx.lineWidth = Math.max(road * 0.16, 4);
     for (const { points, faster } of this.segments) {
+      if (faster === null) continue; // gleich schnell: Die Strecke bleibt grau.
       this.trace(points, view, ox, oy);
-      ctx.strokeStyle = faster === null ? colors.even : colors.cars[faster];
+      ctx.strokeStyle = colors.cars[faster];
       ctx.stroke();
     }
     this.drawLine(view, ox, oy, 0, road, "Ziel");

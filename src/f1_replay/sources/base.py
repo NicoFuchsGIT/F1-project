@@ -18,12 +18,20 @@ class SourceError(Exception):
 
 
 @dataclass(frozen=True)
-class Race:
+class Session:
+    """Ein Rennen, Sprint oder Qualifying."""
+
     id: str
     year: int
-    name: str
+    name: str  # des Wochenendes, etwa "Italian Grand Prix"
     circuit: str
-    date: str  # ISO-Datum des Rennstarts
+    date: str  # ISO-Datum des Starts
+    kind: str = "race"  # "race", "sprint", "qualifying" oder "sprint-qualifying"
+    weekend: str = ""  # verbindet die Sessions eines Wochenendes
+
+    @property
+    def qualifying(self) -> bool:
+        return self.kind.endswith("qualifying")
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,16 @@ class Message:
     lap: int | None  # Runde, in der sie kam
     text: str
     incident: float | None = None  # Unix-Sekunden, falls sie die Uhrzeit des Vorfalls nennt
+    phase: int | None = None  # 1 bis 3 für Q1 bis Q3
+
+
+@dataclass(frozen=True)
+class Result:
+    """Offizielles Ergebnis eines Fahrers im Qualifying."""
+
+    driver: int
+    position: int | None  # None ohne Wertung
+    times: tuple[float | None, ...]  # Bestzeit je Abschnitt
 
 
 @dataclass(frozen=True)
@@ -95,20 +113,28 @@ class Corner:
 class DataSource(Protocol):
     def seasons(self) -> list[int]: ...
 
-    def races(self, year: int) -> list[Race]: ...
+    def sessions(self, year: int) -> list[Session]:
+        """Alle beendeten Rennen, Sprints und Qualifyings der Saison."""
+        ...
 
-    def drivers(self, race_id: str) -> list[Driver]: ...
+    def session(self, session_id: str) -> Session: ...
 
-    def laps(self, race_id: str) -> list[Lap]: ...
+    def drivers(self, session_id: str) -> list[Driver]: ...
 
-    def positions(self, race_id: str, driver: int, start: float, end: float) -> Positions: ...
+    def laps(self, session_id: str) -> list[Lap]: ...
 
-    def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData: ...
+    def positions(self, session_id: str, driver: int, start: float, end: float) -> Positions: ...
 
-    def swaps(self, race_id: str) -> list[Swap]: ...
+    def car_data(self, session_id: str, driver: int, start: float, end: float) -> CarData: ...
 
-    def messages(self, race_id: str) -> list[Message]: ...
+    def swaps(self, session_id: str) -> list[Swap]: ...
 
-    def corners(self, race_id: str) -> dict[int, Corner]:
+    def messages(self, session_id: str) -> list[Message]: ...
+
+    def results(self, session_id: str) -> list[Result]:
+        """Nur für Qualifyings; leer, wenn unbekannt."""
+        ...
+
+    def corners(self, session_id: str) -> dict[int, Corner]:
         """Kurven nach ihrer Nummer; leer, wenn unbekannt."""
         ...

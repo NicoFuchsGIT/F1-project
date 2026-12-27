@@ -11,6 +11,8 @@ SESSION = {
     "session_key": 7,
     "meeting_key": 70,
     "circuit_short_name": "Monza",
+    "session_name": "Race",
+    "year": 2024,
     "date_start": "2024-09-01T13:00:00+00:00",
     "date_end": "2024-09-01T15:00:00+00:00",
     "is_cancelled": False,
@@ -50,7 +52,33 @@ def test_only_finished_races_are_listed(make):
     cancelled = {**SESSION, "session_key": 9, "is_cancelled": True}
     meetings = [{"meeting_key": 70, "meeting_name": "Italian Grand Prix"}]
     source = make({"sessions": [later, cancelled, SESSION], "meetings": meetings})
-    assert [(r.id, r.name) for r in source.races(2024)] == [("7", "Italian Grand Prix")]
+    assert [(r.id, r.name) for r in source.sessions(2024)] == [("7", "Italian Grand Prix")]
+
+
+def test_weekend_has_race_sprint_and_qualifying_but_no_practice(make):
+    names = ["Practice 1", "Sprint Qualifying", "Sprint", "Qualifying", "Race"]
+    rows = [
+        {**SESSION, "session_key": i, "session_name": name, "date_start": f"2024-09-01T1{i}:00:00Z"}
+        for i, name in enumerate(names)
+    ]
+    source = make({"sessions": rows, "meetings": []})
+    found = source.sessions(2024)
+    assert [s.kind for s in found] == ["sprint-qualifying", "sprint", "qualifying", "race"]
+    assert [s.qualifying for s in found] == [True, False, True, False]
+    assert {s.weekend for s in found} == {"70"}
+
+
+def test_practice_cannot_be_opened(make):
+    practice = {**SESSION, "session_name": "Practice 1"}
+    with pytest.raises(SourceError, match="kein Rennen"):
+        make({"sessions": [practice], "meetings": []}).session("7")
+
+
+def test_results_only_exist_for_qualifying(make):
+    quali = {"driver_number": 1, "position": 1, "duration": [90.1, 89.5, None]}
+    race = {"driver_number": 2, "position": 1, "duration": 5400.5}
+    (result,) = make({"sessions": [SESSION], "session_result": [quali, race]}).results("7")
+    assert (result.driver, result.position, result.times) == (1, 1, (90.1, 89.5, None))
 
 
 def test_positions_are_metres_sorted_and_without_dropouts(make):
@@ -146,7 +174,7 @@ def test_no_connection_is_explained(make):
         raise httpx.ConnectError("offline", request=request)
 
     with pytest.raises(SourceError, match="Internetverbindung"):
-        make({"sessions": fail}).races(2024)
+        make({"sessions": fail}).sessions(2024)
 
 
 @pytest.mark.parametrize("text", ["2024-09-01T13:00:00.5+00:00", "2024-09-01T13:00:00.500000Z"])

@@ -1,5 +1,5 @@
 /**
- * Neutrales Formelauto aus einfachen Flächen, ohne Vorbild eines Teams.
+ * Formelauto aus einfachen Flächen. Die Form ist für alle Teams gleich, die Lackierung nicht.
  * Maße in Metern: x nach vorn, y nach oben, z nach rechts. Der Ursprung liegt auf der
  * Straße in der Mitte zwischen den Achsen.
  */
@@ -112,14 +112,19 @@ class Rod {
 }
 
 export class CarModel {
-  constructor(color, compound) {
+  constructor(compound) {
     this.group = new THREE.Group(); // steht auf der Straße
     this.body = new THREE.Group(); // alles Gefederte
     this.group.add(this.body);
+    const lacquer = () =>
+      new THREE.MeshPhysicalMaterial({
+        roughness: 0.38, metalness: 0.05, clearcoat: 0.8, clearcoatRoughness: 0.15, side: THREE.DoubleSide,
+      });
     this.materials = {
-      paint: new THREE.MeshPhysicalMaterial({
-        color, roughness: 0.38, metalness: 0.05, clearcoat: 0.8, clearcoatRoughness: 0.15, side: THREE.DoubleSide,
-      }),
+      main: lacquer(),
+      second: lacquer(),
+      trim: lacquer(),
+      cover: lacquer(),
       carbon: new THREE.MeshStandardMaterial({ color: "#1d2023", roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide }),
       metal: new THREE.MeshStandardMaterial({ color: "#5c6469", roughness: 0.4, metalness: 0.6 }),
       rubber: new THREE.MeshStandardMaterial({ color: "#1b1b1d", roughness: 0.95 }),
@@ -135,6 +140,11 @@ export class CarModel {
     this.setPose({ travel: [0, 0, 0, 0], lift: 0, steer: 0, roll: 0, drs: false });
   }
 
+  setLivery(livery) {
+    for (const part of ["main", "second", "trim"]) this.materials[part].color.set(livery[part]);
+    this.materials.cover.color.set(livery[livery.cover]);
+  }
+
   add(geometry, material, parent = this.body) {
     const mesh = new THREE.Mesh(geometry, this.materials[material]);
     mesh.castShadow = true;
@@ -144,19 +154,25 @@ export class CarModel {
   }
 
   buildBody() {
-    // Nase, Monocoque und Cockpit
     this.add(
       hull([
         [2.8, 0.24, 0, 0.09, 0.035, 2.4],
         [2.55, 0.28, 0, 0.115, 0.065, 2.6],
         [2.1, 0.36, 0, 0.15, 0.11, 3],
         [1.6, 0.43, 0, 0.19, 0.155, 3.4],
+      ]),
+      "second",
+    );
+    // Monocoque und Cockpit
+    this.add(
+      hull([
+        [1.6, 0.43, 0, 0.19, 0.155, 3.4],
         [1.05, 0.45, 0, 0.25, 0.19, 3.6],
         [0.5, 0.43, 0, 0.31, 0.215, 3.6],
         [-0.1, 0.42, 0, 0.34, 0.24, 3.4],
         [-0.6, 0.4, 0, 0.32, 0.25, 3],
       ]),
-      "paint",
+      "main",
     );
     // Lufteinlass über dem Kopf und Motorabdeckung
     this.add(
@@ -168,10 +184,10 @@ export class CarModel {
         [-2.05, 0.38, 0, 0.1, 0.12, 2.2],
         [-2.4, 0.35, 0, 0.05, 0.06, 2],
       ]),
-      "paint",
+      "cover",
     );
     this.add(hull([[-0.285, 0.79, 0, 0.09, 0.085, 2.6], [-0.36, 0.79, 0, 0.08, 0.075, 2.6]]), "carbon");
-    this.add(plate([[-0.75, 0.84], [-1.45, 0.7], [-2.2, 0.62], [-2.25, 0.42], [-1.4, 0.5]], 0.012), "paint");
+    this.add(plate([[-0.75, 0.84], [-1.45, 0.7], [-2.2, 0.62], [-2.25, 0.42], [-1.4, 0.5]], 0.012), "second");
     for (const side of [-1, 1]) {
       // Seitenkasten mit Einlass
       this.add(
@@ -183,11 +199,11 @@ export class CarModel {
           [-1.55, 0.25, side * 0.22, 0.15, 0.1, 2.3],
           [-1.95, 0.22, side * 0.12, 0.07, 0.05, 2],
         ]),
-        "paint",
+        "main",
       );
       this.add(hull([[0.535, 0.505, side * 0.505, 0.17, 0.078, 4], [0.45, 0.5, side * 0.505, 0.16, 0.07, 4]]), "carbon");
       // Spiegel
-      this.add(hull([[0.78, 0.735, side * 0.56, 0.085, 0.03, 3], [0.7, 0.735, side * 0.56, 0.09, 0.035, 3]]), "carbon");
+      this.add(hull([[0.78, 0.735, side * 0.56, 0.085, 0.03, 3], [0.7, 0.735, side * 0.56, 0.09, 0.035, 3]]), "trim");
       this.add(tube([[0.74, 0.71, side * 0.52], [0.72, 0.65, side * 0.4], [0.7, 0.6, side * 0.28]], 0.008), "carbon");
     }
     // Cockpitöffnung, Helm und Halo
@@ -206,9 +222,9 @@ export class CarModel {
         [[-0.48, 0.56, -0.25], [-0.22, 0.72, -0.28], [0.1, 0.83, -0.29], [0.5, 0.86, -0.2], [0.74, 0.845, 0], [0.5, 0.86, 0.2], [0.1, 0.83, 0.29], [-0.22, 0.72, 0.28], [-0.48, 0.56, 0.25]],
         0.027,
       ),
-      "carbon",
+      "trim",
     );
-    this.add(tube([[0.74, 0.845, 0], [0.86, 0.75, 0], [1.0, 0.62, 0]], 0.022), "carbon");
+    this.add(tube([[0.74, 0.845, 0], [0.86, 0.75, 0], [1.0, 0.62, 0]], 0.022), "trim");
   }
 
   buildFloor() {
@@ -253,10 +269,10 @@ export class CarModel {
           angle: angle * (0.75 + 0.35 * Math.sin(Math.min(Math.abs(u) * 1.35, 1) * Math.PI)),
         });
       }
-      this.add(wing(stations), i < 2 ? "carbon" : "paint");
+      this.add(wing(stations), i < 2 ? "carbon" : "main");
     });
     for (const side of [-1, 1]) {
-      const end = this.add(plate([[2.76, 0.07], [2.18, 0.07], [2.16, 0.32], [2.4, 0.34], [2.7, 0.17]], 0.014), "paint");
+      const end = this.add(plate([[2.76, 0.07], [2.18, 0.07], [2.16, 0.32], [2.4, 0.34], [2.7, 0.17]], 0.014), "trim");
       end.position.z = side * 0.965;
     }
   }
@@ -270,14 +286,14 @@ export class CarModel {
     this.flap = new THREE.Group();
     this.flap.position.set(-2.62, 0.945, 0);
     this.body.add(this.flap);
-    this.add(wing(straight(0.2), 0.07), "paint", this.flap).position.x = 0.2;
+    this.add(wing(straight(0.2), 0.07), "second", this.flap).position.x = 0.2;
     const beam = this.add(wing(straight(0.17), 0.08), "carbon");
     beam.position.set(-2.3, 0.42, 0);
     beam.rotation.z = -0.3;
     for (const side of [-1, 1]) {
       const end = this.add(
         plate([[-2.18, 0.86], [-2.24, 0.93], [-2.64, 0.97], [-2.66, 0.62], [-2.52, 0.28], [-2.32, 0.28], [-2.3, 0.55]], 0.016),
-        "paint",
+        "main",
       );
       end.position.z = side * 0.485;
     }

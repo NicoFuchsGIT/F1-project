@@ -13,6 +13,7 @@
 <form id="picker" class="picker" aria-label="Auswahl">
   <label class="field year">Saison<select id="year"></select></label>
   <label class="field race">Rennen<select id="race"></select></label>
+  <label class="field session">Session<select id="session"></select></label>
   <fieldset class="side" data-car="0">
     <legend><i class="key"></i>A</legend>
     <label class="field driver">Fahrer<select id="driver0"></select></label>
@@ -23,15 +24,15 @@
     <label class="field driver">Fahrer<select id="driver1"></select></label>
     <label class="field lap">Runde<select id="lap1"></select></label>
   </fieldset>
-  <label class="check"><input type="checkbox" id="linked" checked>Gleiche Runde</label>
+  <label class="check" id="linked-field"><input type="checkbox" id="linked" checked>Gleiche Runde</label>
   <button id="load" class="primary" type="submit">Vergleichen</button>
-  <button id="moments-toggle" class="toggle" type="button" aria-expanded="false" aria-controls="moments">Rennmomente</button>
+  <button id="list-toggle" class="toggle" type="button" aria-expanded="false">Rennmomente</button>
 </form>
 
 <p id="message" class="message" role="alert" hidden></p>
 
-<section id="moments" class="moments" aria-label="Rennmomente" hidden>
-  <div class="moments-head">
+<section id="moments" class="list moments" aria-label="Rennmomente" hidden>
+  <div class="list-head">
     <label class="field driver">Fahrer<select id="moment-driver"></select></label>
     <div class="segmented" role="radiogroup" aria-label="Art">
       <label><input type="radio" name="moment-kind" value="" checked><span>Alle</span></label>
@@ -44,11 +45,16 @@
   <p class="caption">Ohne Platzwechsel durch Boxenstopps, beschädigte Autos und das Gedränge direkt nach dem Start.</p>
 </section>
 
+<section id="results" class="list results" aria-label="Ergebnis" hidden>
+  <p class="hint" role="status"></p>
+  <div class="result-tables"></div>
+</section>
+
 <main id="stage" class="stage" hidden>
   <section class="map-panel" aria-label="Strecke">
     <header class="map-head">
       <h1 id="title"></h1>
-      <div class="segmented" role="radiogroup" aria-label="Modus">
+      <div id="modes" class="segmented" role="radiogroup" aria-label="Modus">
         <label><input type="radio" name="mode" value="ghost" checked><span>Ghost-Duell</span></label>
         <label id="race-mode"><input type="radio" name="mode" value="race"><span>Rennsituation</span></label>
       </div>

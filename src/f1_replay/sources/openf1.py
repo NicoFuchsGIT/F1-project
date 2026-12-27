@@ -1,4 +1,4 @@
-"""OpenF1 (https://openf1.org) als Datenquelle: ohne Login, Rennen ab 2023."""
+"""OpenF1 (https://openf1.org) als Datenquelle: ohne Login, Daten ab 2023."""
 
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ from f1_replay.sources.base import (
     Lap,
     Message,
     Positions,
-    Race,
+    Result,
+    Session,
     SourceError,
     Swap,
 )
@@ -31,6 +32,12 @@ from f1_replay.sources.base import (
 DRS_OPEN = (10, 12, 14)  # 8 heißt nur: darf gleich öffnen
 BASE_URL = "https://api.openf1.org/v1/"
 FIRST_SEASON = 2023
+KINDS = {
+    "Race": "race",
+    "Sprint": "sprint",
+    "Qualifying": "qualifying",
+    "Sprint Qualifying": "sprint-qualifying",
+}
 MIN_INTERVAL = 0.4  # OpenF1 erlaubt ohne Konto nur wenige Anfragen pro Sekunde
 MAX_ATTEMPTS = 4
 HOUR = 3600.0
@@ -63,26 +70,26 @@ class OpenF1Source:
     def seasons(self) -> list[int]:
         return list(range(datetime.now(timezone.utc).year, FIRST_SEASON - 1, -1))
 
-    def races(self, year: int) -> list[Race]:
-        ttl = HOUR if year >= datetime.now(timezone.utc).year else None
-        sessions = self._get("sessions", {"year": year, "session_name": "Race"}, ttl)
-        meetings = self._get("meetings", {"year": year}, ttl)
-        names = {m["meeting_key"]: m["meeting_name"] for m in meetings}
+    def sessions(self, year: int) -> list[Session]:
+        rows = self._get("sessions", {"year": year}, _season_ttl(year))
+        names = self._weekend_names(year)
         now = time.time()
         return [
-            Race(
-                id=str(s["session_key"]),
-                year=year,
-                name=names.get(s["meeting_key"], s["circuit_short_name"]),
-                circuit=s["circuit_short_name"],
-                date=s["date_start"],
-            )
-            for s in sorted(sessions, key=lambda s: s["date_start"])
-            if not s.get("is_cancelled") and _timestamp(s["date_end"]) < now
+            _to_session(row, names)
+            for row in sorted(rows, key=lambda row: row["date_start"])
+            if row["session_name"] in KINDS
+            and not row.get("is_cancelled")
+            and _timestamp(row["date_end"]) < now
         ]
 
-    def drivers(self, race_id: str) -> list[Driver]:
-        rows = self._get("drivers", {"session_key": race_id}, self._race_ttl(race_id))
+    def session(self, session_id: str) -> Session:
+        row = self._session(session_id)
+        if row["session_name"] not in KINDS:
+            raise SourceError("Diese Session ist kein Rennen, Sprint oder Qualifying.")
+        return _to_session(row, self._weekend_names(row["year"]))
+
+    def drivers(self, session_id: str) -> list[Driver]:
+        rows = self._get("drivers", {"session_key": session_id}, self._ttl(session_id))
         return [
             Driver(
                 number=r["driver_number"],
@@ -94,10 +101,10 @@ class OpenF1Source:
             for r in rows
         ]
 
-    def laps(self, race_id: str) -> list[Lap]:
-        ttl = self._race_ttl(race_id)
-        rows = self._get("laps", {"session_key": race_id}, ttl)
-        stints = self._get("stints", {"session_key": race_id}, ttl)
+    def laps(self, session_id: str) -> list[Lap]:
+        ttl = self._ttl(session_id)
+        rows = self._get("laps", {"session_key": session_id}, ttl)
+        stints = self._get("stints", {"session_key": session_id}, ttl)
         laps = []
         for r in rows:
             if not r["date_start"]:
@@ -117,15 +124,15 @@ class OpenF1Source:
             )
         return sorted(laps, key=lambda lap: (lap.driver, lap.number))
 
-    def positions(self, race_id: str, driver: int, start: float, end: float) -> Positions:
-        t, cols = self._samples("location", race_id, driver, start, end, ("x", "y"), ("z",))
+    def positions(self, session_id: str, driver: int, start: float, end: float) -> Positions:
+        t, cols = self._samples("location", session_id, driver, start, end, ("x", "y"), ("z",))
         # OpenF1 liefert Zehntelmeter.
         x, y, z = (cols[axis] / 10 for axis in "xyz")
         return Positions(t=t, x=x, y=y, z=None if np.isnan(z).any() else z)
 
-    def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData:
+    def car_data(self, session_id: str, driver: int, start: float, end: float) -> CarData:
         fields = ("speed", "throttle", "brake", "n_gear", "rpm")
-        t, cols = self._samples("car_data", race_id, driver, start, end, fields, ("drs",))
+        t, cols = self._samples("car_data", session_id, driver, start, end, fields, ("drs",))
         drs = cols.pop("drs")
         fresh = _fresh(t, cols)
         t, drs = t[fresh], drs[fresh]
@@ -140,8 +147,8 @@ class OpenF1Source:
             drs=None if np.isnan(drs).all() else np.isin(drs, DRS_OPEN).astype(float),
         )
 
-    def swaps(self, race_id: str) -> list[Swap]:
-        rows = self._get("overtakes", {"session_key": race_id}, self._race_ttl(race_id))
+    def swaps(self, session_id: str) -> list[Swap]:
+        rows = self._get("overtakes", {"session_key": session_id}, self._ttl(session_id))
         swaps = [
             Swap(
                 t=_timestamp(r["date"]),
@@ -153,10 +160,10 @@ class OpenF1Source:
         ]
         return sorted(swaps, key=lambda swap: swap.t)
 
-    def messages(self, race_id: str) -> list[Message]:
-        ttl = self._race_ttl(race_id)
-        rows = self._get("race_control", {"session_key": race_id}, ttl)
-        offset = _utc_offset(self._session(race_id)["gmt_offset"])
+    def messages(self, session_id: str) -> list[Message]:
+        ttl = self._ttl(session_id)
+        rows = self._get("race_control", {"session_key": session_id}, ttl)
+        offset = _utc_offset(self._session(session_id)["gmt_offset"])
         messages = []
         for r in rows:
             t, incident = _timestamp(r["date"]), None
@@ -164,13 +171,25 @@ class OpenF1Source:
                 hours, minutes, secs = map(int, clock.groups())
                 # Der Vorfall liegt vor der Meldung, notfalls vor Mitternacht.
                 incident = t - (t + offset - hours * 3600 - minutes * 60 - secs) % DAY
-            messages.append(Message(t, r["lap_number"], r["message"].strip(), incident))
+            messages.append(
+                Message(
+                    t, r["lap_number"], r["message"].strip(), incident, r.get("qualifying_phase")
+                )
+            )
         return sorted(messages, key=lambda message: message.t)
 
-    def corners(self, race_id: str) -> dict[int, Corner]:
+    def results(self, session_id: str) -> list[Result]:
+        rows = self._get("session_result", {"session_key": session_id}, self._ttl(session_id))
+        return [
+            Result(r["driver_number"], r["position"], tuple(r["duration"]))
+            for r in rows
+            if isinstance(r["duration"], list)  # im Rennen steht hier die Gesamtzeit
+        ]
+
+    def corners(self, session_id: str) -> dict[int, Corner]:
         """Die Kurven kommen von MultiViewer, OpenF1 verweist nur dorthin."""
-        session = self._session(race_id)
-        meetings = self._get("meetings", {"year": session["year"]}, None)
+        session = self._session(session_id)
+        meetings = self._get("meetings", {"year": session["year"]}, _season_ttl(session["year"]))
         url = next(
             (
                 m.get("circuit_info_url")
@@ -193,15 +212,15 @@ class OpenF1Source:
 
     # -- Abruf ----------------------------------------------------------------------
 
-    def _samples(self, endpoint, race_id, driver, start, end, fields, optional=()):
+    def _samples(self, endpoint, session_id, driver, start, end, fields, optional=()):
         """Zeitreihen der Felder; fehlende Werte in ``optional`` werden zu NaN."""
         params = {
-            "session_key": race_id,
+            "session_key": session_id,
             "driver_number": driver,
             "date>=": _iso(start),
             "date<=": _iso(end),
         }
-        rows = self._get(endpoint, params, self._race_ttl(race_id))
+        rows = self._get(endpoint, params, self._ttl(session_id))
         # Nullpositionen heißen: Der Sender hatte (noch) kein Signal.
         rows = [
             r
@@ -220,16 +239,20 @@ class OpenF1Source:
             f: np.array([rows[i].get(f) for i in keep], dtype=float) for f in (*fields, *optional)
         }
 
-    def _race_ttl(self, race_id: str) -> float | None:
-        """Frische Rennen werden noch nachgetragen, ältere bleiben für immer im Cache."""
-        settled = time.time() - _timestamp(self._session(race_id)["date_end"]) > SETTLED_AFTER
+    def _ttl(self, session_id: str) -> float | None:
+        """Frische Sessions werden noch nachgetragen, ältere bleiben für immer im Cache."""
+        settled = time.time() - _timestamp(self._session(session_id)["date_end"]) > SETTLED_AFTER
         return None if settled else HOUR
 
-    def _session(self, race_id: str) -> dict:
-        session = self._get("sessions", {"session_key": race_id}, None)
+    def _session(self, session_id: str) -> dict:
+        session = self._get("sessions", {"session_key": session_id}, None)
         if not session:
-            raise SourceError("Dieses Rennen kennt OpenF1 nicht.")
+            raise SourceError("Diese Session kennt OpenF1 nicht.")
         return session[0]
+
+    def _weekend_names(self, year: int) -> dict[int, str]:
+        meetings = self._get("meetings", {"year": year}, _season_ttl(year))
+        return {m["meeting_key"]: m["meeting_name"] for m in meetings}
 
     def _get(self, endpoint: str, params: dict, ttl: float | None) -> list[dict]:
         """Holt Zeilen, wenn möglich aus dem Cache. ``ttl=None`` heißt unbegrenzt."""
@@ -276,6 +299,22 @@ class OpenF1Source:
         if response.is_error:
             raise SourceError(f"OpenF1 antwortet mit Fehler {response.status_code}.")
         return response.json()
+
+
+def _season_ttl(year: int) -> float | None:
+    return HOUR if year >= datetime.now(timezone.utc).year else None
+
+
+def _to_session(row: dict, weekend_names: dict[int, str]) -> Session:
+    return Session(
+        id=str(row["session_key"]),
+        year=row["year"],
+        name=weekend_names.get(row["meeting_key"], row["circuit_short_name"]),
+        circuit=row["circuit_short_name"],
+        date=row["date_start"],
+        kind=KINDS[row["session_name"]],
+        weekend=str(row["meeting_key"]),
+    )
 
 
 def _retry_after(response: httpx.Response, default: float) -> float:

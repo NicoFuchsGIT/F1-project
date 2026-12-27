@@ -4,7 +4,7 @@ from f1_replay.sources.base import (
     Driver,
     Lap,
     Positions,
-    Race,
+    Session,
     SourceError,
 )
 
@@ -14,6 +14,6 @@ __all__ = [
     "Driver",
     "Lap",
     "Positions",
-    "Race",
+    "Session",
     "SourceError",
 ]
