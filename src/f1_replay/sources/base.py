@@ -61,6 +61,7 @@ class CarData:
     throttle: np.ndarray  # 0..100 %
     brake: np.ndarray  # 0..100 %
     gear: np.ndarray
+    drs: np.ndarray | None = None  # 1 bei offenem Heckflügel; None, wenn unbekannt
 
 
 class DataSource(Protocol):

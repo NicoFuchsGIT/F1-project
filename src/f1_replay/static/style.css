@@ -83,7 +83,20 @@ button:disabled { opacity: .55; cursor: default; }
 .map-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 200px; text-wrap: balance; }
 .map-body { flex: 1; min-height: 320px; position: relative; }
-.map-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; }
+#map.inset { inset: auto 0 0 auto; width: 150px; height: 110px; pointer-events: none; }
+.stage3d { position: absolute; inset: 0; overflow: hidden; }
+.stage3d canvas { display: block; cursor: grab; touch-action: none; }
+.stage3d canvas:active { cursor: grabbing; }
+.car-label { position: absolute; top: 0; left: 0; pointer-events: none; font-weight: 600; font-size: 13px; padding: 0 6px; background: var(--panel); border: 2px solid var(--car); border-radius: 5px; white-space: nowrap; }
+.car-info { position: absolute; top: 0; pointer-events: none; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.car-info[data-car="0"] { left: 0; }
+.car-info[data-car="1"] { right: 0; }
+.car-info caption { text-align: left; font-weight: 600; font-size: 13px; white-space: nowrap; }
+.car-info th { text-align: left; font-weight: 400; color: var(--ink-2); padding: 0 10px 0 0; }
+.car-info td { text-align: right; padding: 0; min-width: 46px; }
+.travel { display: flex; align-items: center; gap: 8px; }
+.caption:has(.travel) { align-items: center; }
 .caption { margin: 0; font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .legend { white-space: nowrap; }
 .note { flex-basis: 100%; }
@@ -180,6 +193,7 @@ h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 200px; text-wrap: b
   #g-meter { width: 142px; height: 142px; }
   .g-table { font-size: 12px; }
   .g-table .g-now td { font-size: 14px; }
+  #map.inset { display: none; }
   .picker select { width: 100%; }
   .field.year { width: 84px; }
   .field.race { width: auto; flex: 1; }

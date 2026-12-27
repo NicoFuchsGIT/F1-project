@@ -35,6 +35,9 @@ export class Scene {
       gear: car.gear[i],
       gLong: mix(car.gLong),
       gLat: mix(car.gLat),
+      drs: car.drs ? car.drs[i] : null,
+      downforce: mix(car.downforce),
+      loads: car.loads.map(mix),
     };
   }
 

@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from f1_replay import vehicle
 from f1_replay.sources.base import CarData, DataSource, Driver, Lap, Positions, SourceError
 
 TRACK_STEP = 2.0  # Meter zwischen zwei Punkten der Referenzlinie
@@ -527,6 +528,7 @@ def build_replay(source: DataSource, race_id: str, track: Track, a: Pick, b: Pic
             "sectors": [round(s, 1) for s in track.sectors] if track.sectors else None,
         },
         "cars": [{**_describe(p), "peakG": _peak_g(d, p)} for p, d in zip(picks, drives)],
+        "vehicle": vehicle.describe(),
         "ghost": _scene(drives, [p.timed.start for p in picks], longest, picks),
         "race": _scene(drives, [race_start] * 2, race_end - race_start, picks)
         if race_possible
@@ -580,17 +582,26 @@ def _scene(drives: Sequence[Drive], origins, duration: float, picks) -> dict:
         lap_progress.append(progress)
         # Gang und Bremse sind Stufen: letzten Messwert halten statt interpolieren.
         held = np.clip(np.searchsorted(drive.car.t, t, side="right") - 1, 0, None)
+        speed = np.interp(t, drive.car.t, drive.car.speed)
+        g_long, g_lat = np.interp(t, drive.t, drive.g_long), np.interp(t, drive.t, drive.g_lat)
+        drs = drive.car.drs
+        flap = 0.0 if drs is None else np.interp(t, drive.car.t, drs)
         cars.append(
             {
                 "x": _r(x, 2),
                 "y": _r(y, 2),
                 "progress": _r(progress, 2),
-                "speed": _r(np.interp(t, drive.car.t, drive.car.speed), 0),
+                "speed": _r(speed, 0),
                 "throttle": _r(np.interp(t, drive.car.t, drive.car.throttle), 0),
                 "brake": _r(drive.car.brake[held], 0),
                 "gear": _r(drive.car.gear[held], 0),
-                "gLong": _r(np.interp(t, drive.t, drive.g_long), 2),
-                "gLat": _r(np.interp(t, drive.t, drive.g_lat), 2),
+                "drs": None if drs is None else _r(drs[held], 0),
+                "gLong": _r(g_long, 2),
+                "gLat": _r(g_lat, 2),
+                "downforce": _r(vehicle.downforce(speed / 3.6, flap).sum(axis=0), 1),
+                "loads": [
+                    _r(row, 2) for row in vehicle.wheel_loads(speed / 3.6, g_long, g_lat, flap)
+                ],
             }
         )
     return {

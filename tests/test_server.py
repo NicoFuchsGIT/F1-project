@@ -1,4 +1,7 @@
+import json
 import mimetypes
+import re
+from urllib.parse import urljoin
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +19,30 @@ def test_page_is_served(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "F1 Replay" in response.text
+
+
+def test_browser_checks_for_updated_scripts(client):
+    first = client.get("/app.js")
+    assert first.headers["cache-control"] == "no-cache"
+    again = client.get("/app.js", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304, "unveränderte Dateien nicht neu übertragen"
+
+
+def test_every_script_import_is_served(client):
+    # three.js liegt im Projekt. Fehlt eine Datei, bliebe die 3D-Ansicht leer.
+    names = json.loads(re.search(r'importmap">(.*?)</script>', client.get("/").text)[1])["imports"]
+    pending, seen = ["/app.js"], set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        response = client.get(path)
+        assert response.status_code == 200, path
+        code = re.sub(r"/\*.*?\*/", "", response.text, flags=re.DOTALL)
+        for name in re.findall(r"""(?:from\s+|import\()["']([^"']+)["']""", code):
+            pending.append(urljoin(path if name not in names else "/", names.get(name, name)))
+    assert "/vendor/three/three.core.js" in seen
 
 
 def test_drivers_in_finishing_order_with_their_laps(client):

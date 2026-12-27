@@ -34,6 +34,13 @@ def create_app(source: DataSource) -> FastAPI:
             by_driver.setdefault(lap.driver, []).append(lap)
         return {driver: timed_laps(laps) for driver, laps in by_driver.items()}
 
+    @app.middleware("http")
+    async def always_ask(request: Request, call_next):
+        # Sonst mischt der Browser nach einem Update alte und neue Skripte.
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
     @app.exception_handler(SourceError)
     def source_error(_: Request, exc: SourceError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=502)

@@ -83,6 +83,19 @@ def test_stuck_readings_are_dropped_but_standstill_is_kept(make):
     assert speed == [300 - 10 * i for i in range(12)] + [0, 0, 0]
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"), [((0, 8, 12, 14), [0, 0, 1, 1]), ((None,) * 4, None)]
+)
+def test_drs_is_open_closed_or_unknown(make, raw, expected):
+    rows = [
+        {"date": f"2024-09-01T13:00:{i:06.3f}+00:00", "speed": 200 + i, "rpm": 11000 + i,
+         "throttle": 100, "brake": 0, "n_gear": 7, "drs": raw[i % 4]}
+        for i in range(12)
+    ]
+    drs = make({"sessions": [SESSION], "car_data": rows}).car_data("7", 16, 1725195600, 1725195660).drs
+    assert drs is None if expected is None else drs.tolist() == expected * 3
+
+
 def test_no_samples_gives_a_readable_error(make):
     source = make({"sessions": [SESSION], "location": httpx.Response(404, json={"detail": "none"})})
     with pytest.raises(SourceError, match="andere Runde"):

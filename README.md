@@ -4,7 +4,8 @@ Zwei Formel-1-Autos in einer Rennrunde vergleichen, animiert aus der Vogelperspe
 
 - **Ghost-Duell:** Beide starten gleichzeitig an der Ziellinie. Man sieht, wo wer Zeit gewinnt.
 - **Rennsituation:** Beide fahren mit dem echten Abstand aus dem Rennen.
-- **Kamera:** ganze Strecke oder Nahansicht, die einem Auto folgt.
+- **Kamera:** ganze Strecke, Nahansicht, die einem Auto folgt, oder 3D.
+- **3D-Ansicht:** beide Autos nebeneinander, mit simulierter Federung, Radlast und Abtrieb.
 - **g-Kräfte:** Bremsen, Beschleunigen und Kurven als Punkt im Kreis, dazu die Höchstwerte der Runde.
 - **Werte:** Abstand, Speed, Gang, Gas und Bremse live, dazu Diagramme über die Runde. Die Strecke
   ist in der Farbe des Fahrers eingefärbt, der im jeweiligen Abschnitt schneller war.
@@ -62,6 +63,11 @@ Wie genau ist das?
   für beide Autos gleich, Unterschiede kommen also nur vom Tempo. Kurze Spitzen fallen durch die
   Glättung kleiner aus, überhöhte Kurven und Bodenwellen fehlen, und bei Funklücken sind einzelne
   Ausreißer möglich.
+- **Die 3D-Ansicht ist simuliert.** Federwege, Radlasten und Abtrieb kennt nur das Team. Das Modell
+  in `vehicle.py` leitet sie aus Speed und g-Kräften ab, mit angenommenen Kennwerten, die für alle
+  Autos und Strecken gleich sind. Es zeigt, wie ein typisches Auto reagiert, nicht welches Team das
+  bessere Fahrwerk hat. Echt sind Speed, Reifenmischung und bis 2025 das DRS. Für die beweglichen
+  Flügel ab 2026 liefert die Quelle keine Daten, der Abtrieb auf Geraden ist dort eher zu hoch.
 
 ## Aufbau
 
@@ -70,8 +76,10 @@ Wie genau ist das?
 | `src/f1_replay/sources/base.py` | Schnittstelle, die jede Datenquelle erfüllen muss |
 | `src/f1_replay/sources/openf1.py` | OpenF1 abrufen und zwischenspeichern |
 | `src/f1_replay/replay.py` | Strecke, Fahrtverlauf und Abstände berechnen |
+| `src/f1_replay/vehicle.py` | Fahrzeugmodell für die 3D-Ansicht, alle Kennwerte stehen oben |
 | `src/f1_replay/server.py` | HTTP-Schnittstelle |
 | `src/f1_replay/static/` | Oberfläche (JavaScript ohne Build-Schritt) |
+| `src/f1_replay/static/vendor/three/` | [three.js](https://threejs.org) 0.188, unverändert, MIT-Lizenz |
 
 Eine weitere Quelle wie FastF1 braucht eine Klasse, die `DataSource` aus `base.py` erfüllt, und wird
 in `cli.py` eingesetzt. FastF1 verlangt für Telemetrie seit Oktober 2026 ein F1TV-Abo.

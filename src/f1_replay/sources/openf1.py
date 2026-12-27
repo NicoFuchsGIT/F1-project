@@ -17,6 +17,7 @@ import numpy as np
 
 from f1_replay.sources.base import CarData, Driver, Lap, Positions, Race, SourceError
 
+DRS_OPEN = (10, 12, 14)  # 8 heißt nur: darf gleich öffnen
 BASE_URL = "https://api.openf1.org/v1/"
 FIRST_SEASON = 2023
 MIN_INTERVAL = 0.4  # OpenF1 erlaubt ohne Konto nur wenige Anfragen pro Sekunde
@@ -110,20 +111,25 @@ class OpenF1Source:
 
     def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData:
         fields = ("speed", "throttle", "brake", "n_gear", "rpm")
-        t, cols = self._samples("car_data", race_id, driver, start, end, fields)
+        t, cols = self._samples("car_data", race_id, driver, start, end, fields, ("drs",))
+        drs = cols.pop("drs")
         fresh = _fresh(t, cols)
-        t, cols = t[fresh], {name: values[fresh] for name, values in cols.items()}
+        t, drs = t[fresh], drs[fresh]
+        cols = {name: values[fresh] for name, values in cols.items()}
         return CarData(
             t=t,
             speed=cols["speed"],
             throttle=np.clip(cols["throttle"], 0, 100),
             brake=np.clip(cols["brake"], 0, 100),
             gear=cols["n_gear"],
+            # Ab 2026 gibt es kein DRS mehr, das Feld ist dann leer.
+            drs=None if np.isnan(drs).all() else np.isin(drs, DRS_OPEN).astype(float),
         )
 
     # -- Abruf ----------------------------------------------------------------------
 
-    def _samples(self, endpoint, race_id, driver, start, end, fields):
+    def _samples(self, endpoint, race_id, driver, start, end, fields, optional=()):
+        """Zeitreihen der Felder; fehlende Werte in ``optional`` werden zu NaN."""
         params = {
             "session_key": race_id,
             "driver_number": driver,
@@ -145,7 +151,9 @@ class OpenF1Source:
             )
         t = np.array([_timestamp(r["date"]) for r in rows])
         t, keep = np.unique(t, return_index=True)
-        return t, {f: np.array([rows[i][f] for i in keep], dtype=float) for f in fields}
+        return t, {
+            f: np.array([rows[i].get(f) for i in keep], dtype=float) for f in (*fields, *optional)
+        }
 
     def _race_ttl(self, race_id: str) -> float | None:
         """Frische Rennen werden noch nachgetragen, ältere bleiben für immer im Cache."""

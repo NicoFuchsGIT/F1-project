@@ -90,6 +90,12 @@ export class TrackMap {
   draw(cars, elapsed = 0) {
     this.lastCars = cars;
     if (!this.track || !this.width) return;
+    if (this.camera === "mini") {
+      this.ctx.setTransform(devicePixelRatio || 1, 0, 0, devicePixelRatio || 1, 0, 0);
+      this.ctx.clearRect(0, 0, this.width, this.height);
+      this.drawInset(cars);
+      return;
+    }
     const goal = this.target(cars);
     if (!this.view || (this.camera !== "all" && this.following === this.camera)) {
       // Dem Auto fest folgen, nur der Zoom zieht weich nach.
@@ -240,13 +246,13 @@ export class TrackMap {
 
   drawInset(cars) {
     const { ctx, colors } = this;
-    const [w, h] = [150, 110];
-    const [left, top] = [0, this.height - h];
+    const [w, h] = [149, 109];
+    const [left, top] = [0, this.height - h - 0.5];
     ctx.fillStyle = colors.panel;
     ctx.strokeStyle = colors.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(left + 0.5, top - 0.5, w, h, 6);
+    ctx.roundRect(left + 0.5, top, w, h, 6);
     ctx.fill();
     ctx.stroke();
     const [ox, oy] = [left + w / 2, top + h / 2];
@@ -255,10 +261,11 @@ export class TrackMap {
     ctx.strokeStyle = colors.asphalt;
     ctx.lineWidth = 3;
     ctx.stroke();
-    for (const k of this.camera === "1" ? [0, 1] : [1, 0]) {
+    // Das untere Auto ist größer und bleibt als Ring sichtbar.
+    for (const [i, k] of (this.camera === "1" ? [0, 1] : [1, 0]).entries()) {
       const [x, y] = this.project(this.inset, cars[k].x, cars[k].y, ox, oy);
       ctx.beginPath();
-      ctx.arc(x, y, 4, 0, 7);
+      ctx.arc(x, y, i ? 3.5 : 6, 0, 7);
       ctx.fillStyle = colors.cars[k];
       ctx.fill();
     }

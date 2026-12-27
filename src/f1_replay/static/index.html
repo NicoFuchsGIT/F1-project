@@ -6,6 +6,7 @@
 <title>F1 Replay</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 13V3h5a5 5 0 0 1 0 10z' fill='none' stroke='%23808890' stroke-width='2'/><circle cx='8' cy='3' r='2.5' fill='%23257de0'/><circle cx='9' cy='13' r='2.5' fill='%23f47230'/></svg>">
 <link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
 <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -40,10 +41,28 @@
         <label><input type="radio" name="camera" value="all" checked><span>Ganze Strecke</span></label>
         <label><input type="radio" name="camera" value="0"><span id="follow0"></span></label>
         <label><input type="radio" name="camera" value="1"><span id="follow1"></span></label>
+        <label><input type="radio" name="camera" value="3d"><span>3D</span></label>
       </div>
     </header>
-    <div class="map-body"><canvas id="map" role="img"></canvas></div>
-    <p class="caption">
+    <div class="map-body">
+      <div id="stage3d" class="stage3d" hidden></div>
+      <canvas id="map" role="img"></canvas>
+    </div>
+    <div id="caption3d" class="caption" hidden>
+      <div class="travel">
+        Federweg
+        <div class="segmented" role="radiogroup" aria-label="Federweg verstärken">
+          <label><input type="radio" name="travel" value="1"><span>1×</span></label>
+          <label><input type="radio" name="travel" value="5"><span>5×</span></label>
+          <label><input type="radio" name="travel" value="10" checked><span>10×</span></label>
+        </div>
+      </div>
+      <span class="legend">Ringe: Last auf jedem Rad</span>
+      <span class="legend">Pfeil am Boden: wohin die Reifen das Auto drücken</span>
+      <span class="legend">Pfeil von oben: Abtrieb</span>
+      <span class="note">Simuliert, nicht gemessen: Das Modell rechnet aus Speed und g-Kräften, mit gleichen angenommenen Kennwerten für beide Autos. Ziehen dreht die Ansicht.</span>
+    </div>
+    <p id="caption" class="caption">
       Streckenfarbe: wer im Abschnitt schneller war
       <span class="legend"><i class="key" data-car="0"></i><span id="legend0"></span></span>
       <span class="legend"><i class="key" data-car="1"></i><span id="legend1"></span></span>
