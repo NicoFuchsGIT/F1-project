@@ -1,0 +1,134 @@
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+from f1_replay.sources import openf1
+from f1_replay.sources.base import SourceError
+from f1_replay.sources.openf1 import BASE_URL, OpenF1Source
+
+SESSION = {
+    "session_key": 7,
+    "meeting_key": 70,
+    "circuit_short_name": "Monza",
+    "date_start": "2024-09-01T13:00:00+00:00",
+    "date_end": "2024-09-01T15:00:00+00:00",
+    "is_cancelled": False,
+}
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    monkeypatch.setattr(openf1.time, "sleep", lambda _: None)
+
+    def build(routes):
+        requests = []
+
+        def handler(request):
+            endpoint = request.url.path.rsplit("/", 1)[-1]
+            requests.append(request)
+            answer = routes[endpoint]
+            if callable(answer):
+                answer = answer(request)
+            return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
+
+        client = httpx.Client(base_url=BASE_URL, transport=httpx.MockTransport(handler))
+        source = OpenF1Source(cache_dir=tmp_path, client=client, min_interval=0)
+        source.requests = requests
+        return source
+
+    return build
+
+
+def location(second, x, y):
+    return {"date": f"2024-09-01T13:00:{second:06.3f}+00:00", "x": x, "y": y, "z": 0}
+
+
+def test_only_finished_races_are_listed(make):
+    soon = datetime.now(timezone.utc) + timedelta(days=1)
+    later = {**SESSION, "session_key": 8, "date_start": soon.isoformat(), "date_end": soon.isoformat()}
+    cancelled = {**SESSION, "session_key": 9, "is_cancelled": True}
+    meetings = [{"meeting_key": 70, "meeting_name": "Italian Grand Prix"}]
+    source = make({"sessions": [later, cancelled, SESSION], "meetings": meetings})
+    assert [(r.id, r.name) for r in source.races(2024)] == [("7", "Italian Grand Prix")]
+
+
+def test_positions_are_metres_sorted_and_without_dropouts(make):
+    rows = [location(i, 10 * i + 10, 20) for i in range(12)]
+    rows += [rows[3], location(30, 0, 0), {**location(31, 1, 1), "x": None}]
+    source = make({"sessions": [SESSION], "location": rows[::-1]})
+    pos = source.positions("7", 16, 1725195600, 1725195660)
+    assert pos.x.tolist() == [i + 1.0 for i in range(12)]
+    assert (pos.t[1:] > pos.t[:-1]).all()
+
+
+def test_time_window_is_sent_in_openf1_syntax(make):
+    source = make({"sessions": [SESSION], "location": [location(i, i + 1, 1) for i in range(12)]})
+    source.positions("7", 16, 1725195600.5, 1725195660)
+    query = source.requests[-1].url.query.decode()
+    assert "date%3E=2024-09-01T13:00:00.500" in query
+    assert "date%3C=2024-09-01T13:01:00.000" in query
+
+
+def test_no_samples_gives_a_readable_error(make):
+    source = make({"sessions": [SESSION], "location": httpx.Response(404, json={"detail": "none"})})
+    with pytest.raises(SourceError, match="andere Runde"):
+        source.positions("7", 16, 0, 1)
+
+
+def test_laps_know_their_tyres(make):
+    lap = {
+        "driver_number": 16, "lap_number": 17, "date_start": "2024-09-01T13:30:00+00:00",
+        "lap_duration": 84.2, "duration_sector_1": 27.0, "duration_sector_2": 28.0,
+        "duration_sector_3": 29.2, "is_pit_out_lap": False,
+    }
+    stint = {"driver_number": 16, "lap_start": 16, "lap_end": 53, "compound": "HARD", "tyre_age_at_start": 3}
+    source = make({"sessions": [SESSION], "laps": [lap, {**lap, "date_start": None}], "stints": [stint]})
+    (result,) = source.laps("7")
+    assert (result.compound, result.tyre_age) == ("HARD", 5)
+
+
+def test_old_races_come_from_the_cache(make, tmp_path):
+    source = make({"sessions": [SESSION], "drivers": [_driver()]})
+    source.drivers("7")
+    count = len(source.requests)
+    assert source.drivers("7")[0].name == "Charles Leclerc"
+    assert len(source.requests) == count
+
+    for file in tmp_path.glob("drivers-*"):
+        file.write_bytes(b"kaputt")
+    assert source.drivers("7")[0].code == "LEC"
+    assert len(source.requests) == count + 1
+
+
+def test_throttling_is_retried(make):
+    answers = iter([httpx.Response(429), httpx.Response(429), httpx.Response(200, json=[_driver()])])
+    source = make({"sessions": [SESSION], "drivers": lambda _: next(answers)})
+    assert source.drivers("7")[0].code == "LEC"
+
+
+@pytest.mark.parametrize(("status", "text"), [(401, "live"), (429, "drosselt"), (500, "Fehler 500")])
+def test_failures_are_explained(make, status, text):
+    source = make({"sessions": [SESSION], "drivers": lambda _: httpx.Response(status)})
+    with pytest.raises(SourceError, match=text):
+        source.drivers("7")
+
+
+def test_no_connection_is_explained(make):
+    def fail(request):
+        raise httpx.ConnectError("offline", request=request)
+
+    with pytest.raises(SourceError, match="Internetverbindung"):
+        make({"sessions": fail}).races(2024)
+
+
+@pytest.mark.parametrize("text", ["2024-09-01T13:00:00.5+00:00", "2024-09-01T13:00:00.500000Z"])
+def test_timestamps(text):
+    assert openf1._timestamp(text) == 1725195600.5
+
+
+def _driver():
+    return {
+        "driver_number": 16, "name_acronym": "LEC", "full_name": "Charles LECLERC",
+        "broadcast_name": "C LECLERC", "team_name": "Ferrari", "team_colour": "E8002D",
+    }

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F1 Replay</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 13V3h5a5 5 0 0 1 0 10z' fill='none' stroke='%23808890' stroke-width='2'/><circle cx='8' cy='3' r='2.5' fill='%23257de0'/><circle cx='9' cy='13' r='2.5' fill='%23f47230'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<form id="picker" class="picker" aria-label="Auswahl">
+  <label class="field year">Saison<select id="year"></select></label>
+  <label class="field race">Rennen<select id="race"></select></label>
+  <fieldset class="side" data-car="0">
+    <legend><i class="key"></i>A</legend>
+    <label class="field driver">Fahrer<select id="driver0"></select></label>
+    <label class="field lap">Runde<select id="lap0"></select></label>
+  </fieldset>
+  <fieldset class="side" data-car="1">
+    <legend><i class="key"></i>B</legend>
+    <label class="field driver">Fahrer<select id="driver1"></select></label>
+    <label class="field lap">Runde<select id="lap1"></select></label>
+  </fieldset>
+  <label class="check"><input type="checkbox" id="linked" checked>Gleiche Runde</label>
+  <button id="load" class="primary" type="submit">Vergleichen</button>
+</form>
+
+<p id="message" class="message" role="alert" hidden></p>
+
+<main id="stage" class="stage" hidden>
+  <section class="map-panel" aria-label="Strecke">
+    <header class="map-head">
+      <h1 id="title"></h1>
+      <div class="segmented" role="radiogroup" aria-label="Modus">
+        <label><input type="radio" name="mode" value="ghost" checked><span>Ghost-Duell</span></label>
+        <label id="race-mode"><input type="radio" name="mode" value="race"><span>Rennsituation</span></label>
+      </div>
+      <div class="segmented" role="radiogroup" aria-label="Kamera">
+        <label><input type="radio" name="camera" value="all" checked><span>Ganze Strecke</span></label>
+        <label><input type="radio" name="camera" value="0"><span id="follow0"></span></label>
+        <label><input type="radio" name="camera" value="1"><span id="follow1"></span></label>
+      </div>
+    </header>
+    <div class="map-body"><canvas id="map" role="img"></canvas></div>
+    <p class="caption">
+      Streckenfarbe: wer im Abschnitt schneller war
+      <span class="legend"><i class="key" data-car="0"></i><span id="legend0"></span></span>
+      <span class="legend"><i class="key" data-car="1"></i><span id="legend1"></span></span>
+      <span class="legend"><i class="key even"></i>gleich schnell</span>
+      <span class="note">Die Daten kennen nur die Position entlang der Strecke. Links und rechts ist symbolisch.</span>
+    </p>
+    <div class="transport">
+      <button id="play" class="play" type="button" aria-label="Abspielen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4l13 8-13 8z"/></svg>
+      </button>
+      <output id="clock" class="clock">0:00,0</output>
+      <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Zeitpunkt">
+      <div class="segmented" role="radiogroup" aria-label="Tempo">
+        <label><input type="radio" name="speed" value="0.25"><span>¼×</span></label>
+        <label><input type="radio" name="speed" value="0.5"><span>½×</span></label>
+        <label><input type="radio" name="speed" value="1" checked><span>1×</span></label>
+        <label><input type="radio" name="speed" value="2"><span>2×</span></label>
+        <label><input type="radio" name="speed" value="4"><span>4×</span></label>
+      </div>
+    </div>
+  </section>
+
+  <section class="data-panel" aria-label="Telemetrie">
+    <div class="gap" aria-live="off">
+      <span id="gap-value" class="gap-value"></span>
+      <span id="gap-text" class="gap-text"></span>
+    </div>
+    <div class="cockpits">
+      <article class="cockpit" data-car="0"></article>
+      <article class="cockpit" data-car="1"></article>
+    </div>
+    <div id="charts" class="charts"></div>
+    <details class="table-view">
+      <summary>Zeiten als Tabelle</summary>
+      <div id="tables"></div>
+    </details>
+  </section>
+</main>
+</body>
+</html>

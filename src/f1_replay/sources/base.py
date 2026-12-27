@@ -1,0 +1,77 @@
+"""Schnittstelle zwischen App und Datenquelle.
+
+Alles oberhalb dieser Datei kennt nur diese Typen. Eine weitere Quelle (z. B.
+FastF1) muss lediglich ``DataSource`` erfüllen und Meter, km/h und
+Unix-Sekunden liefern.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+
+
+class SourceError(Exception):
+    """Die Datenquelle konnte nicht liefern. Der Text ist für Nutzer gedacht."""
+
+
+@dataclass(frozen=True)
+class Race:
+    id: str
+    year: int
+    name: str
+    circuit: str
+    date: str  # ISO-Datum des Rennstarts
+
+
+@dataclass(frozen=True)
+class Driver:
+    number: int
+    code: str
+    name: str
+    team: str
+    team_color: str  # "#rrggbb"
+
+
+@dataclass(frozen=True)
+class Lap:
+    driver: int
+    number: int
+    start: float  # Unix-Sekunden, nur auf etwa 0,2 s genau
+    duration: float | None  # offizielle Rundenzeit in Sekunden
+    sectors: tuple[float | None, float | None, float | None]
+    pit_out: bool = False
+    compound: str | None = None
+    tyre_age: int | None = None
+
+
+@dataclass(frozen=True)
+class Positions:
+    t: np.ndarray  # Unix-Sekunden, streng steigend
+    x: np.ndarray  # Meter
+    y: np.ndarray  # Meter
+
+
+@dataclass(frozen=True)
+class CarData:
+    t: np.ndarray  # Unix-Sekunden, streng steigend
+    speed: np.ndarray  # km/h
+    throttle: np.ndarray  # 0..100 %
+    brake: np.ndarray  # 0..100 %
+    gear: np.ndarray
+
+
+class DataSource(Protocol):
+    def seasons(self) -> list[int]: ...
+
+    def races(self, year: int) -> list[Race]: ...
+
+    def drivers(self, race_id: str) -> list[Driver]: ...
+
+    def laps(self, race_id: str) -> list[Lap]: ...
+
+    def positions(self, race_id: str, driver: int, start: float, end: float) -> Positions: ...
+
+    def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData: ...

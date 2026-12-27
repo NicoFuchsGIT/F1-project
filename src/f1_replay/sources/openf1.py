@@ -1,0 +1,253 @@
+"""OpenF1 (https://openf1.org) als Datenquelle: ohne Login, Rennen ab 2023."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+import numpy as np
+
+from f1_replay.sources.base import CarData, Driver, Lap, Positions, Race, SourceError
+
+BASE_URL = "https://api.openf1.org/v1/"
+FIRST_SEASON = 2023
+MIN_INTERVAL = 0.4  # OpenF1 erlaubt ohne Konto nur wenige Anfragen pro Sekunde
+MAX_ATTEMPTS = 4
+HOUR = 3600.0
+SETTLED_AFTER = 48 * HOUR  # danach ändern sich Renndaten praktisch nicht mehr
+
+
+def default_cache_dir() -> Path:
+    if custom := os.environ.get("F1_REPLAY_CACHE"):
+        return Path(custom)
+    return Path.home() / ".cache" / "f1-replay"
+
+
+class OpenF1Source:
+    def __init__(
+        self,
+        cache_dir: Path | None = None,
+        client: httpx.Client | None = None,
+        min_interval: float = MIN_INTERVAL,
+    ):
+        self._cache_dir = cache_dir or default_cache_dir()
+        self._client = client or httpx.Client(base_url=BASE_URL, timeout=60)
+        self._min_interval = min_interval
+        self._lock = threading.Lock()
+        self._last_request = 0.0
+
+    # -- öffentliche Schnittstelle -------------------------------------------------
+
+    def seasons(self) -> list[int]:
+        return list(range(datetime.now(timezone.utc).year, FIRST_SEASON - 1, -1))
+
+    def races(self, year: int) -> list[Race]:
+        ttl = HOUR if year >= datetime.now(timezone.utc).year else None
+        sessions = self._get("sessions", {"year": year, "session_name": "Race"}, ttl)
+        meetings = self._get("meetings", {"year": year}, ttl)
+        names = {m["meeting_key"]: m["meeting_name"] for m in meetings}
+        now = time.time()
+        return [
+            Race(
+                id=str(s["session_key"]),
+                year=year,
+                name=names.get(s["meeting_key"], s["circuit_short_name"]),
+                circuit=s["circuit_short_name"],
+                date=s["date_start"],
+            )
+            for s in sorted(sessions, key=lambda s: s["date_start"])
+            if not s.get("is_cancelled") and _timestamp(s["date_end"]) < now
+        ]
+
+    def drivers(self, race_id: str) -> list[Driver]:
+        rows = self._get("drivers", {"session_key": race_id}, self._race_ttl(race_id))
+        return [
+            Driver(
+                number=r["driver_number"],
+                code=r["name_acronym"] or str(r["driver_number"]),
+                name=_tidy_name(r["full_name"] or r["broadcast_name"] or ""),
+                team=r["team_name"] or "",
+                team_color=f"#{r['team_colour']}" if r.get("team_colour") else "#888888",
+            )
+            for r in rows
+        ]
+
+    def laps(self, race_id: str) -> list[Lap]:
+        ttl = self._race_ttl(race_id)
+        rows = self._get("laps", {"session_key": race_id}, ttl)
+        stints = self._get("stints", {"session_key": race_id}, ttl)
+        laps = []
+        for r in rows:
+            if not r["date_start"]:
+                continue
+            compound, age = _tyre(stints, r["driver_number"], r["lap_number"])
+            laps.append(
+                Lap(
+                    driver=r["driver_number"],
+                    number=r["lap_number"],
+                    start=_timestamp(r["date_start"]),
+                    duration=r["lap_duration"],
+                    sectors=tuple(r[f"duration_sector_{i}"] for i in (1, 2, 3)),
+                    pit_out=bool(r["is_pit_out_lap"]),
+                    compound=compound,
+                    tyre_age=age,
+                )
+            )
+        return sorted(laps, key=lambda lap: (lap.driver, lap.number))
+
+    def positions(self, race_id: str, driver: int, start: float, end: float) -> Positions:
+        t, cols = self._samples("location", race_id, driver, start, end, ("x", "y"))
+        # OpenF1 liefert Zehntelmeter.
+        return Positions(t=t, x=cols["x"] / 10, y=cols["y"] / 10)
+
+    def car_data(self, race_id: str, driver: int, start: float, end: float) -> CarData:
+        fields = ("speed", "throttle", "brake", "n_gear")
+        t, cols = self._samples("car_data", race_id, driver, start, end, fields)
+        return CarData(
+            t=t,
+            speed=cols["speed"],
+            throttle=np.clip(cols["throttle"], 0, 100),
+            brake=np.clip(cols["brake"], 0, 100),
+            gear=cols["n_gear"],
+        )
+
+    # -- Abruf ----------------------------------------------------------------------
+
+    def _samples(self, endpoint, race_id, driver, start, end, fields):
+        params = {
+            "session_key": race_id,
+            "driver_number": driver,
+            "date>=": _iso(start),
+            "date<=": _iso(end),
+        }
+        rows = self._get(endpoint, params, self._race_ttl(race_id))
+        # Nullpositionen heißen: Der Sender hatte (noch) kein Signal.
+        rows = [
+            r
+            for r in rows
+            if all(r[f] is not None for f in fields)
+            and not (endpoint == "location" and r["x"] == 0 and r["y"] == 0)
+        ]
+        if len(rows) < 10:
+            raise SourceError(
+                "Für diese Runde hat OpenF1 keine Positions- oder Telemetriedaten. "
+                "Wähle eine andere Runde."
+            )
+        t = np.array([_timestamp(r["date"]) for r in rows])
+        t, keep = np.unique(t, return_index=True)
+        return t, {f: np.array([rows[i][f] for i in keep], dtype=float) for f in fields}
+
+    def _race_ttl(self, race_id: str) -> float | None:
+        """Frische Rennen werden noch nachgetragen, ältere bleiben für immer im Cache."""
+        session = self._get("sessions", {"session_key": race_id}, None)
+        if not session:
+            raise SourceError("Dieses Rennen kennt OpenF1 nicht.")
+        settled = time.time() - _timestamp(session[0]["date_end"]) > SETTLED_AFTER
+        return None if settled else HOUR
+
+    def _get(self, endpoint: str, params: dict, ttl: float | None) -> list[dict]:
+        """Holt Zeilen, wenn möglich aus dem Cache. ``ttl=None`` heißt unbegrenzt."""
+        # Bei "date>=" gehört das Gleichheitszeichen zum Operator.
+        query = "&".join(
+            f"{quote(k, safe='=')}{'' if k.endswith('=') else '='}{quote(str(v), safe=':')}"
+            for k, v in params.items()
+        )
+        path = self._cache_dir / (
+            f"{endpoint}-{hashlib.sha256(query.encode()).hexdigest()[:20]}.json.gz"
+        )
+        if (cached := _read_cache(path, ttl)) is not None:
+            return cached
+        rows = self._fetch(f"{endpoint}?{query}")
+        if rows:
+            _write_cache(path, rows)
+        return rows
+
+    def _fetch(self, url: str) -> list[dict]:
+        for attempt in range(MAX_ATTEMPTS):
+            with self._lock:
+                wait = self._last_request + self._min_interval - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                self._last_request = time.monotonic()
+            try:
+                response = self._client.get(url)
+            except httpx.HTTPError as exc:
+                raise SourceError(
+                    "OpenF1 ist nicht erreichbar. Prüfe deine Internetverbindung."
+                ) from exc
+            if response.status_code != 429:
+                break
+            time.sleep(_retry_after(response, default=2.0 * 2**attempt))
+        if response.status_code == 404:  # OpenF1 meldet so "keine Treffer"
+            return []
+        if response.status_code == 429:
+            raise SourceError("OpenF1 drosselt gerade die Anfragen. Warte eine Minute.")
+        if response.status_code in (401, 403):
+            raise SourceError(
+                "OpenF1 sperrt den freien Zugriff, solange eine F1-Session live läuft. "
+                "Versuche es danach noch einmal."
+            )
+        if response.is_error:
+            raise SourceError(f"OpenF1 antwortet mit Fehler {response.status_code}.")
+        return response.json()
+
+
+def _retry_after(response: httpx.Response, default: float) -> float:
+    try:
+        return min(float(response.headers["retry-after"]), 30.0)
+    except (KeyError, ValueError):
+        return default
+
+
+def _read_cache(path: Path, ttl: float | None) -> list[dict] | None:
+    try:
+        if ttl is not None and time.time() - path.stat().st_mtime > ttl:
+            return None
+        return json.loads(gzip.decompress(path.read_bytes()))
+    except (OSError, EOFError, ValueError):
+        return None  # fehlt oder ist beschädigt: neu laden
+
+
+def _write_cache(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Erst fertig schreiben, dann umbenennen: So liegt nie eine halbe Datei im Cache.
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(gzip.compress(json.dumps(rows).encode(), compresslevel=5))
+    tmp.replace(path)
+
+
+def _tyre(stints: list[dict], driver: int, lap: int) -> tuple[str | None, int | None]:
+    for s in stints:
+        if s["driver_number"] != driver or s["lap_start"] is None or s["lap_end"] is None:
+            continue
+        if s["lap_start"] <= lap <= s["lap_end"]:
+            age = s["tyre_age_at_start"]
+            return s["compound"], None if age is None else age + lap - s["lap_start"] + 1
+    return None, None
+
+
+def _timestamp(iso: str) -> float:
+    # Python 3.10 versteht weder "Z" noch Sekundenbruchteile beliebiger Länge.
+    iso = iso.replace("Z", "+00:00")
+    if "." in iso:
+        head, rest = iso.split(".", 1)
+        digits = rest[: len(rest) - len(rest.lstrip("0123456789"))]
+        iso = f"{head}.{digits[:6].ljust(6, '0')}{rest[len(digits):]}"
+    return datetime.fromisoformat(iso).timestamp()
+
+
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+
+
+def _tidy_name(name: str) -> str:
+    """"Max VERSTAPPEN" -> "Max Verstappen"."""
+    return " ".join(w.capitalize() if len(w) > 1 and w.isupper() else w for w in name.split())
