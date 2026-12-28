@@ -1,8 +1,8 @@
 /** Vergleich: beide Autos nebeneinander auf rollendem Asphalt, mit Kräften. */
 import * as THREE from "three";
-import { AXLE, WHEEL_RADIUS } from "./carmodel.js";
+import { AXLE } from "./carmodel.js";
 import { element, seconds } from "./format.js";
-import { Stage } from "./stage.js";
+import { Stage, highest } from "./stage.js";
 import { canvasTexture, grain } from "./textures.js";
 import { OrbitControls } from "./vendor/three/OrbitControls.js";
 
@@ -15,8 +15,7 @@ const WHEELS = [[AXLE, -0.84], [AXLE, 0.84], [-AXLE, -0.79], [-AXLE, 0.79]];
 
 export class Bench extends Stage {
   constructor(root) {
-    super(root, "Simulierter Vergleich beider Autos in 3D");
-    this.exaggeration = 10;
+    super(root, "Simulierter Vergleich beider Autos in 3D", 10);
     this.sun.position.set(3, 8, 4);
     this.setShadowRange(5, 8);
     this.sun.shadow.normalBias = 0.02;
@@ -59,12 +58,7 @@ export class Bench extends Stage {
   }
 
   build() {
-    const highest = (values) => values.reduce((a, b) => Math.max(a, b), 0);
-    const all = this.scenes.flatMap((scene) => scene.cars);
-    this.strongest = highest(all.map((car) => highest(car.downforce)));
-    // Größte Einfederung der Runde. Verstärkt gezeichnet, startet die Karosserie um so
-    // viel höher, dass sie genau dort wieder auf ihre echte Höhe kommt.
-    this.deepest = highest(all.flatMap((car) => car.loads.map((row, i) => this.travel(highest(row), i))));
+    this.strongest = highest(this.scenes.flatMap((scene) => scene.cars.map((car) => highest(car.downforce))));
     this.lanes.forEach((lane, k) => {
       this.infos[k].name.textContent = this.replay.cars[k].code;
       lane.group.add(this.models[k].group);
@@ -81,11 +75,6 @@ export class Bench extends Stage {
       lane.patches.forEach((patch) => patch.material.color.set(colors.cars[k]));
       lane.press.children.forEach((part) => part.material.color.set(colors["ink-2"]));
     });
-  }
-
-  setExaggeration(factor) {
-    this.exaggeration = factor;
-    if (this.last) this.draw(...this.last);
   }
 
   /** Ausgangsblick, solange niemand die Ansicht gedreht hat. */
@@ -108,16 +97,9 @@ export class Bench extends Stage {
   }
 
   drawCar(lane, state, k, slow) {
-    const { exaggeration } = this;
     const travel = state.loads.map((load, i) => this.travel(load, i));
-    this.models[k].setPose({
-      travel: travel.map((v) => v * exaggeration),
-      lift: this.deepest * (exaggeration - 1),
-      steer: this.steering(state),
-      // Langsamer als in echt, sonst scheint sich das Rad rückwärts zu drehen.
-      roll: (state.progress / WHEEL_RADIUS) * 0.07 * slow,
-      drs: state.drs === 1,
-    });
+    this.pose(k, state, slow);
+    lane.group.rotation.x = (-state.bank * Math.PI) / 180; // überhöhte Kurve: links tiefer
     lane.asphalt.map.offset.x = ((state.progress * slow) / TILE) % 1;
 
     // Kreisfläche unter jedem Rad wächst mit der Last.
@@ -132,7 +114,7 @@ export class Bench extends Stage {
     lane.push.rotation.y = direction;
     const length = state.downforce * PRESS_SCALE;
     lane.press.visible = length > 0.06;
-    const top = 1.1 + this.deepest * exaggeration;
+    const top = 1.1 + this.deepest * this.exaggeration;
     setArrow(lane.press, length, top);
 
     const tonnes = seconds(state.downforce / GRAVITY, 1);
@@ -143,7 +125,8 @@ export class Bench extends Stage {
     rear.textContent = millimetres(2, 3);
     drs.parentElement.hidden = state.drs === null;
     drs.textContent = state.drs ? "offen" : "zu";
-    this.anchors[k] = new THREE.Vector3(-0.15, top + this.strongest * PRESS_SCALE + 0.05, lane.group.position.z);
+    lane.group.updateMatrixWorld();
+    this.anchors[k] = lane.group.localToWorld(new THREE.Vector3(-0.15, top + this.strongest * PRESS_SCALE + 0.05, 0));
   }
 }
 

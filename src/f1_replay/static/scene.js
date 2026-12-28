@@ -39,6 +39,8 @@ export class Scene {
       drs: car.drs ? car.drs[i] : null,
       downforce: mix(car.downforce),
       loads: car.loads.map(mix),
+      lean: mix(car.lean),
+      bank: car.bank ? mix(car.bank) : 0,
     };
   }
 

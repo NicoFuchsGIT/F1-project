@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from f1_replay import vehicle
+from f1_replay.banking import bank_angles, felt_forces, low_edge
 from f1_replay.sources.base import CarData, DataSource, Driver, Lap, Positions, SourceError
 from f1_replay.terrain import build_terrain
 
@@ -125,6 +126,7 @@ class Track:
     line: np.ndarray | None = None  # Meter neben der Streckenmitte, links positiv
     curvature: np.ndarray | None = None  # 1/m, links positiv
     z: np.ndarray | None = None  # Höhe über dem tiefsten Punkt der Strecke in Metern
+    bank: np.ndarray | None = None  # Querneigung in Grad, siehe ``bank_angles``
     terrain: dict | None = None
 
     @property
@@ -144,6 +146,9 @@ class Track:
 
     def line_at(self, s: np.ndarray) -> np.ndarray:
         return self._along(self.line, s)
+
+    def bank_at(self, s: np.ndarray) -> np.ndarray:
+        return np.zeros(np.shape(s)) if self.bank is None else self._along(self.bank, s)
 
     def _along(self, values: np.ndarray, s: np.ndarray) -> np.ndarray:
         """Schlägt eine gleichmäßig über die Runde verteilte Reihe nach."""
@@ -184,7 +189,7 @@ def build_track(source: DataSource, session_id: str, laps: Sequence[Lap]) -> Tra
         inside = (pos.t >= group[0].start) & (pos.t <= group[0].end)
         if inside.sum() < 100 or np.diff(pos.t[inside]).max() > 5:
             continue  # Datenlücke: nächste Runde probieren
-        return _track_from_laps(pos, car, group)
+        return _track_from_laps(pos, car, group, source.session(session_id).circuit)
     raise SourceError("Für diese Session fehlen Positionsdaten, um die Strecke zu zeichnen.")
 
 
@@ -203,7 +208,9 @@ def _clean_group(laps: dict[int, TimedLap], number: int) -> list[TimedLap]:
     return group
 
 
-def _track_from_laps(pos: Positions, car: CarData, group: Sequence[TimedLap]) -> Track:
+def _track_from_laps(
+    pos: Positions, car: CarData, group: Sequence[TimedLap], circuit: str
+) -> Track:
     """``group[0]`` liefert die Linie, alle Runden zusammen Ziellinie und Sektoren."""
     inside = (pos.t >= group[0].start) & (pos.t <= group[0].end)
     track = _closed_line(pos.x[inside], pos.y[inside])
@@ -223,9 +230,12 @@ def _track_from_laps(pos: Positions, car: CarData, group: Sequence[TimedLap]) ->
             sectors = (one, two)
     track = Track(x=x, y=y, step=track.step, sectors=sectors)
     z = _height_profile(track, progress - line, offset, pos.z)
-    terrain = build_terrain(track.x, track.y, z, track.step)
     offset, curvature = racing_line(track)
-    return replace(track, line=offset, curvature=curvature, z=z, terrain=terrain)
+    track = replace(track, line=offset, curvature=curvature, z=z)
+    bank = bank_angles(circuit, track)
+    low = z if bank is None else low_edge(z, bank, track.step)
+    terrain = build_terrain(track.x, track.y, low, track.step)
+    return replace(track, bank=bank, terrain=terrain)
 
 
 def _height_profile(track, progress, offset, z) -> np.ndarray:
@@ -398,6 +408,8 @@ class Drive:
     aside: tuple[np.ndarray, np.ndarray]  # Versatz neben die Linie (Boxengasse), x und y
     g_long: np.ndarray  # g, positiv beim Beschleunigen
     g_lat: np.ndarray  # g, positiv in Linkskurven
+    g_down: np.ndarray  # g senkrecht zur Fahrbahn, auf ebener Strecke 1
+    bank: np.ndarray  # Querneigung der Fahrbahn in Grad, positiv liegt links tiefer
     car: CarData
 
     def progress_at(self, t):
@@ -405,6 +417,17 @@ class Drive:
 
     def time_at(self, progress):
         return np.interp(progress, self.progress, self.t)
+
+    def loads(self, t: np.ndarray) -> np.ndarray:
+        """Radlasten in kN aus dem Fahrzeugmodell."""
+        speed = np.interp(t, self.car.t, self.car.speed) / 3.6
+        forces = (np.interp(t, self.t, g) for g in (self.g_long, self.g_lat))
+        return vehicle.wheel_loads(
+            speed, *forces, self.flap(t), np.interp(t, self.t, self.g_down)
+        )
+
+    def flap(self, t: np.ndarray) -> np.ndarray | float:
+        return 0.0 if self.car.drs is None else np.interp(t, self.car.t, self.car.drs)
 
     def xy(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         x, y = self.track.at(self.progress_at(t))
@@ -488,13 +511,18 @@ def build_drive(
     return Drive(track, t, progress, aside, *_g_forces(track, t, progress, aside, car), car)
 
 
-def _g_forces(track, t, progress, aside, car) -> tuple[np.ndarray, np.ndarray]:
-    """Längs aus der Änderung des Speeds, quer aus Speed und Krümmung der Fahrlinie."""
+def _g_forces(track, t, progress, aside, car) -> tuple[np.ndarray, ...]:
+    """Längs aus der Änderung des Speeds, quer aus Speed und Krümmung der Fahrlinie.
+
+    Quer und senkrecht beziehen sich auf die Fahrbahn. Deren Querneigung kommt zuletzt.
+    """
     speed = _gauss(np.interp(t, car.t, car.speed) / 3.6, sigma=4)  # 0,2 s
     lateral = speed**2 * track.curvature_at(progress) / GRAVITY
     # Neben der Strecke gilt ihre Krümmung nicht; beim Boxentempo ist der Wert klein.
-    lateral[np.hypot(*aside) > OFF_TRACK] = 0.0
-    return np.gradient(speed, t) / GRAVITY, _gauss(lateral, sigma=2)
+    beside = np.hypot(*aside) > OFF_TRACK
+    lateral[beside] = 0.0
+    bank = _gauss(np.where(beside, 0.0, track.bank_at(progress)), sigma=2)
+    return np.gradient(speed, t) / GRAVITY, *felt_forces(_gauss(lateral, sigma=2), bank), bank
 
 
 def _gauss(v: np.ndarray, sigma: float) -> np.ndarray:
@@ -592,12 +620,13 @@ def build_replay(
             "y": _r(track.y, 2),
             "z": _r(track.z, 2),
             "line": _r(track.line_at(np.arange(len(track.x)) * track.step), 2),
+            "bank": None if track.bank is None else _r(track.bank, 2),
             "terrain": track.terrain,
             "step": track.step,
             "length": round(track.length, 1),
             "sectors": [round(s, 1) for s in track.sectors] if track.sectors else None,
         },
-        "cars": [{**_describe(p), "peakG": _peak_g(d, p)} for p, d in zip(picks, drives)],
+        "cars": [{**_describe(p), **_peaks(d, p)} for p, d in zip(picks, drives)],
         "vehicle": vehicle.describe(),
         "ghost": _scene(drives, [p.timed.start for p in picks], longest, picks),
         "race": _scene(drives, [race_start] * 2, race_end - race_start, picks, lead)
@@ -623,18 +652,21 @@ def _describe(p: Pick) -> dict:
     }
 
 
-def _peak_g(drive: Drive, p: Pick) -> dict:
+def _peaks(drive: Drive, p: Pick) -> dict:
     """Höchstwerte der Runde, die mindestens 0,3 s anlagen. Das blendet Ausreißer aus."""
     lap = (drive.t >= p.timed.start) & (drive.t <= p.timed.end)
 
     def held(v: np.ndarray) -> float:
-        windows = np.lib.stride_tricks.sliding_window_view(v[lap], 7)
+        windows = np.lib.stride_tricks.sliding_window_view(v, 7)
         return round(max(float(windows.min(axis=1).max()), 0.0), 1)
 
     return {
-        "brake": held(-drive.g_long),
-        "accelerate": held(drive.g_long),
-        "corner": held(np.abs(drive.g_lat)),
+        "peakG": {
+            "brake": held(-drive.g_long[lap]),
+            "accelerate": held(drive.g_long[lap]),
+            "corner": held(np.abs(drive.g_lat[lap])),
+        },
+        "peakLean": held(np.abs(vehicle.lean(drive.loads(drive.t[lap])))),
     }
 
 
@@ -652,9 +684,8 @@ def _scene(drives: Sequence[Drive], origins, duration: float, picks, lead: float
         # Gang und Bremse sind Stufen: letzten Messwert halten statt interpolieren.
         held = np.clip(np.searchsorted(drive.car.t, t, side="right") - 1, 0, None)
         speed = np.interp(t, drive.car.t, drive.car.speed)
-        g_long, g_lat = np.interp(t, drive.t, drive.g_long), np.interp(t, drive.t, drive.g_lat)
         drs = drive.car.drs
-        flap = 0.0 if drs is None else np.interp(t, drive.car.t, drs)
+        loads = drive.loads(t)
         cars.append(
             {
                 "x": _r(x, 2),
@@ -665,12 +696,12 @@ def _scene(drives: Sequence[Drive], origins, duration: float, picks, lead: float
                 "brake": _r(drive.car.brake[held], 0),
                 "gear": _r(drive.car.gear[held], 0),
                 "drs": None if drs is None else _r(drs[held], 0),
-                "gLong": _r(g_long, 2),
-                "gLat": _r(g_lat, 2),
-                "downforce": _r(vehicle.downforce(speed / 3.6, flap).sum(axis=0), 1),
-                "loads": [
-                    _r(row, 2) for row in vehicle.wheel_loads(speed / 3.6, g_long, g_lat, flap)
-                ],
+                "gLong": _r(np.interp(t, drive.t, drive.g_long), 2),
+                "gLat": _r(np.interp(t, drive.t, drive.g_lat), 2),
+                "downforce": _r(vehicle.downforce(speed / 3.6, drive.flap(t)).sum(axis=0), 1),
+                "loads": [_r(row, 2) for row in loads],
+                "lean": _r(vehicle.lean(loads), 2),
+                "bank": _r(np.interp(t, drive.t, drive.bank), 1) if drive.bank.any() else None,
             }
         )
     return {

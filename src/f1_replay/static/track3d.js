@@ -1,6 +1,5 @@
 /** Die echte Strecke mit ihren Höhen, gesehen vom Verfolger oder von TV-Kameras. */
 import * as THREE from "three";
-import { WHEEL_RADIUS } from "./carmodel.js";
 import { Course, HALF_WIDTH } from "./course.js";
 import { Stage } from "./stage.js";
 import { canvasTexture, grain } from "./textures.js";
@@ -21,7 +20,7 @@ const place = ({ x, y, z }, lift = 0) => new THREE.Vector3(x, z + lift, -y);
 
 export class TrackView extends Stage {
   constructor(root) {
-    super(root, "3D-Ansicht der Strecke mit beiden Autos");
+    super(root, "3D-Ansicht der Strecke mit beiden Autos", 5);
     this.follow = 0;
     this.shot = "chase";
     this.setShadowRange(32, 70);
@@ -83,7 +82,7 @@ export class TrackView extends Stage {
 
   /**
    * Band entlang der Strecke. ``profile`` nennt von links nach rechts [Abstand zur
-   * Mitte, Höhe über der Fahrbahn]; der Abstand darf vom Punkt abhängen.
+   * Mitte, Höhe über der Fahrbahn]; beide dürfen vom Punkt abhängen.
    */
   ribbon(from, to, profile, tile, keep = null) {
     const { course } = this;
@@ -96,8 +95,9 @@ export class TrackView extends Stage {
     for (let i = from; i <= to; i++) {
       const p = course.wrap(i);
       profile.forEach(([offset, lift], c) => {
-        const side = typeof offset === "function" ? offset(p) : offset;
-        position.push(course.x[p] + course.nx[p] * side, course.z[p] + lift, -(course.y[p] + course.ny[p] * side));
+        const [side, above] = [offset, lift].map((v) => (typeof v === "function" ? v(p) : v));
+        const height = course.z[p] + course.rise(course.slope[p], side) + above;
+        position.push(course.x[p] + course.nx[p] * side, height, -(course.y[p] + course.ny[p] * side));
         uv.push((i * course.step) / repeat, 1 - c / (columns - 1));
       });
       if (i === to || (keep && !keep(p))) continue;
@@ -116,11 +116,14 @@ export class TrackView extends Stage {
     this.add(this.ribbon(...all, [[HALF_WIDTH, 0], [-HALF_WIDTH, 0]], 12), "road");
     const onLine = (d) => (i) => course.line[i] + d;
     this.add(this.ribbon(...all, [[onLine(1.5), 0.005], [onLine(-1.5), 0.005]], 12), "rubber");
-    const edge = HALF_WIDTH + VERGE;
+    // Der hohe Rand einer überhöhten Kurve bekommt einen Damm bis hinunter zum Gelände.
+    const dam = (side) => (i) => Math.max(-side * course.slope[i], 0) * 2 * HALF_WIDTH;
+    const [left, right] = [dam(1), dam(-1)];
+    const foot = (height) => [(i) => HALF_WIDTH + VERGE + 0.8 * height(i), (i) => -0.95 - 1.15 * height(i)];
     const grass = (i) => !bridge[i];
     // Gleiches Muster und gleiches Licht wie das Gelände: Der Übergang bleibt unsichtbar.
-    this.add(meadow(this.ribbon(...all, [[edge, -0.95], [HALF_WIDTH, 0]], 1, grass)), "grass");
-    this.add(meadow(this.ribbon(...all, [[-HALF_WIDTH, 0], [-edge, -0.95]], 1, grass)), "grass");
+    this.add(meadow(this.ribbon(...all, [foot(left), [HALF_WIDTH, 0]], 1, grass)), "grass");
+    this.add(meadow(this.ribbon(...all, [[-HALF_WIDTH, 0], [(i) => -foot(right)[0](i), foot(right)[1]]], 1, grass)), "grass");
     if (bridge.some(Boolean)) {
       const deck = [[HALF_WIDTH, 0.02], [HALF_WIDTH + 0.4, 0.02], [HALF_WIDTH + 0.4, -1.1], [-HALF_WIDTH - 0.4, -1.1], [-HALF_WIDTH - 0.4, 0.02], [-HALF_WIDTH, 0.02]];
       this.add(this.ribbon(...all, deck, 12, (i) => bridge[i]), "concrete", { cast: true });
@@ -181,7 +184,7 @@ export class TrackView extends Stage {
         if (Math.hypot(x - middle.x, y - middle.y) < 3) return flush();
         if (last && Math.hypot(x - last.x, y - last.y) < 2) return;
         if (!lane.length && paved.some((p) => Math.hypot(p.x - x, p.y - y) < 4)) return;
-        lane.push({ x, y, z: middle.z });
+        lane.push({ x, y, z: this.course.height(s, this.course.across(s, x, y)) });
       });
       flush();
     }
@@ -260,10 +263,12 @@ export class TrackView extends Stage {
     const onTrack = 1 - smoothstep(0.5, 6, away);
     // Nebeneinander rücken beide so weit nach innen, dass keines im Gras fährt.
     const room = CAR_ROOM - Math.abs(shift);
+    const beside = course.across(state.progress, state.x, state.y);
     const path = (s) => {
       const line = Math.min(Math.max(course.at(course.line, s), -room), room);
-      const point = course.beside(s, (line + shift) * onTrack);
-      return place({ x: point.x + aside.x, y: point.y + aside.y, z: point.z });
+      const offset = (line + shift) * onTrack;
+      const point = course.beside(s, offset);
+      return place({ x: point.x + aside.x, y: point.y + aside.y, z: course.height(s, offset + beside) });
     };
     // Über acht Meter gemittelt, sonst dreht das Auto an jedem Streckenpunkt ruckartig.
     const forward = path(state.progress + 4).sub(path(state.progress - 4)).normalize();
@@ -275,19 +280,15 @@ export class TrackView extends Stage {
     return { at: path(state.progress), forward, onTrack };
   }
 
-  putCar({ at, forward }, state, k) {
+  putCar({ at, forward, onTrack }, state, k) {
     const { group } = this.models[k];
     const right = forward.clone().cross(new THREE.Vector3(0, 1, 0)).normalize();
+    // In überhöhten Kurven steht das Auto schräg wie die Fahrbahn.
+    right.applyAxisAngle(forward, -Math.atan(this.course.at(this.course.slope, state.progress)) * onTrack);
     const up = right.clone().cross(forward);
     group.position.copy(at);
     group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(forward, up, right));
-    this.models[k].setPose({
-      travel: state.loads.map((load, i) => this.travel(load, i)),
-      lift: 0,
-      steer: this.steering(state),
-      roll: (state.progress / WHEEL_RADIUS) * 0.07,
-      drs: state.drs === 1,
-    });
+    this.pose(k, state);
   }
 
   /** ``behind``: Meter, die das andere Auto hinter dem verfolgten liegt, sonst negativ. */
@@ -297,8 +298,14 @@ export class TrackView extends Stage {
     const closeBy = smoothstep(0, 4, behind) * (1 - smoothstep(20, 34, behind));
     const distance = 8 + Math.min(Math.max(behind, 0), 20) * closeBy;
     const s = state.progress;
-    const eye = place(course.beside(s - distance, course.at(course.line, s - distance) * 0.7), 2.5 + 0.05 * distance);
-    const aim = place(course.beside(s + 14, course.at(course.line, s + 14) * 0.7), 0.9);
+    // Etwas näher an der Mitte als das Auto, auf einer Schräge aber nicht höher als dort.
+    const lane = course.across(s, at.x, -at.z);
+    const spot = (where) => {
+      const point = course.beside(where, course.at(course.line, where) * 0.7);
+      return { ...point, z: course.height(where, lane) };
+    };
+    const eye = place(spot(s - distance), 2.5 + 0.05 * distance);
+    const aim = place(spot(s + 14), 0.9);
     // In der Boxengasse liegt die Strecke daneben: dort direkt am Auto ausrichten.
     eye.lerp(at.clone().addScaledVector(forward, -distance).setY(at.y + 2.9), 1 - onTrack);
     aim.lerp(at.clone().addScaledVector(forward, 14).setY(at.y + 0.9), 1 - onTrack);

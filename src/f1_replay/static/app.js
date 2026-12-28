@@ -1,3 +1,4 @@
+import { Attitude } from "./attitude.js";
 import { Charts } from "./charts.js";
 import { clock, element, lapTime, metres, seconds, signed, tyre } from "./format.js";
 import { GMeter } from "./gmeter.js";
@@ -18,6 +19,7 @@ const state = { weekends: new Map(), session: null, drivers: [], replay: null, s
 const map = new TrackMap($("map"));
 const charts = new Charts($("charts"), (distance) => seek(scene().timeAt(0, distance)));
 const gMeter = new GMeter($("g-meter"));
+const attitude = new Attitude($("attitude"));
 const moments = new MomentList($("moments"), playMoment);
 const results = new ResultTable($("results"), comparePair);
 const cockpits = [...document.querySelectorAll(".cockpit")];
@@ -281,6 +283,7 @@ function show(replay, title) {
     $(`g-code${k}`).textContent = car.short;
     for (const [kind, value] of Object.entries(car.peakG)) $(`g-${kind}${k}`).textContent = `${seconds(value, 1)} g`;
   });
+  attitude.load(cars);
   buildTables(replay);
 
   const raceInput = document.querySelector('[name="mode"][value="race"]');
@@ -414,6 +417,7 @@ function render(elapsed) {
   map.draw(now, elapsed);
   charts.setProgress(now.map((car) => car.progress));
   gMeter.draw(scene(), state.t);
+  attitude.draw(now);
   stage()?.draw(scene(), state.t, state.speed);
   now.forEach((car, k) => {
     const { speed, gear, gasBar, brakeBar } = cockpits[k].parts;
@@ -473,7 +477,7 @@ for (const input of document.querySelectorAll(".map-panel [type=radio]")) {
       if (!state.playing) glide();
     }
     if (input.name === "view") setView(input.value);
-    if (input.name === "travel") stage().setExaggeration(Number(input.value));
+    if (input.name === "travel" || input.name === "lean") stage().setExaggeration(Number(input.value));
     if (input.name === "shot") stage().setCamera({ shot: input.value });
     if (input.name === "follow") stage().setCamera({ follow: Number(input.value) });
     if (input.name === "mode") {

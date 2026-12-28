@@ -1,10 +1,12 @@
-/** Verlauf der Strecke in Metern: Mitte, Höhe, Fahrlinie und Gelände zum Nachschlagen. */
+/** Verlauf der Strecke in Metern: Mitte, Höhe, Querneigung, Fahrlinie und Gelände. */
 export const HALF_WIDTH = 6; // angenommen, die Quelle kennt keine Breite
 
 export class Course {
-  constructor({ x, y, z, line, step, length, terrain }) {
+  constructor({ x, y, z, bank, line, step, length, terrain }) {
     Object.assign(this, { x, y, z, line, step, length, terrain });
     this.n = x.length;
+    /** Querneigung als Gefälle nach links, 0 auf ebener Strecke */
+    this.slope = Float64Array.from({ length: this.n }, (_, i) => (bank ? Math.tan((bank[i] * Math.PI) / 180) : 0));
     // Einheitsvektoren nach links
     this.nx = new Float64Array(this.n);
     this.ny = new Float64Array(this.n);
@@ -34,12 +36,26 @@ export class Course {
     return a + (b - a) * (f - i);
   }
 
+  /** Wie viel ein Punkt ``offset`` Meter links der Mitte höher liegt als sie. Der Rand setzt sich eben fort. */
+  rise(slope, offset) {
+    return -slope * Math.min(Math.max(offset, -HALF_WIDTH), HALF_WIDTH);
+  }
+
+  height(s, offset) {
+    return this.at(this.z, s) + this.rise(this.at(this.slope, s), offset);
+  }
+
+  /** Meter, die ein Ort links der Mitte liegt. */
+  across(s, x, y) {
+    return (x - this.at(this.x, s)) * this.at(this.nx, s) + (y - this.at(this.y, s)) * this.at(this.ny, s);
+  }
+
   /** Punkt ``offset`` Meter links der Mitte. */
   beside(s, offset) {
     return {
       x: this.at(this.x, s) + this.at(this.nx, s) * offset,
       y: this.at(this.y, s) + this.at(this.ny, s) * offset,
-      z: this.at(this.z, s),
+      z: this.height(s, offset),
     };
   }
 
@@ -69,7 +85,8 @@ export class Course {
 
   /** Liegt die Strecke hier auf einer Brücke, etwa an der Kreuzung in Suzuka? */
   isBridge(i) {
-    return this.z[i] - this.ground(this.x[i], this.y[i]) > 2.5;
+    const low = this.z[i] - Math.abs(this.slope[i]) * HALF_WIDTH;
+    return low - this.ground(this.x[i], this.y[i]) > 2.5;
   }
 
   /**

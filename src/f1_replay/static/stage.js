@@ -1,15 +1,18 @@
 /** Gemeinsamer Kern der 3D-Ansichten: Zeichenfläche, Licht, Autos und Namensschilder. */
 import * as THREE from "three";
-import { AXLE, CarModel } from "./carmodel.js";
+import { AXLE, CarModel, WHEEL_RADIUS } from "./carmodel.js";
 import { element } from "./format.js";
 import { onThemeChange, readColors } from "./theme.js";
 import { RoomEnvironment } from "./vendor/three/RoomEnvironment.js";
 
 const GRAVITY = 9.81;
+export const highest = (values) => values.reduce((a, b) => Math.max(a, b), 0);
 
 export class Stage {
-  constructor(root, label) {
+  /** ``exaggeration``: so viel stärker als berechnet federt und neigt sich die Karosserie. */
+  constructor(root, label, exaggeration) {
     this.root = root;
+    this.exaggeration = exaggeration;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -56,6 +59,10 @@ export class Stage {
       model.group.removeFromParent();
       model.dispose();
     });
+    // Größte Einfederung der Runde. Verstärkt gezeichnet, startet die Karosserie um so
+    // viel höher, dass sie genau dort wieder auf ihre echte Höhe kommt.
+    const rows = scenes.flatMap((scene) => scene.cars.flatMap((car) => car.loads.map((row, i) => this.travel(highest(row), i))));
+    this.deepest = highest(rows);
     const colors = readColors();
     this.models = replay.cars.map((car, k) => {
       this.labels[k].textContent = car.code;
@@ -77,10 +84,32 @@ export class Stage {
     return (load - restLoads[wheel]) / stiffness / 1000;
   }
 
+  setExaggeration(factor) {
+    this.exaggeration = factor;
+    if (this.last) this.draw(...this.last);
+  }
+
+  /** ``slow`` bremst die Räder zusätzlich, wenn die Szene schneller läuft. */
+  pose(k, state, slow = 1) {
+    const { exaggeration } = this;
+    this.models[k].setPose({
+      travel: state.loads.map((load, i) => this.travel(load, i) * exaggeration),
+      lift: this.deepest * (exaggeration - 1),
+      steer: this.steering(state),
+      // Langsamer als in echt, sonst scheint sich das Rad rückwärts zu drehen.
+      roll: (state.progress / WHEEL_RADIUS) * 0.07 * slow,
+      drs: state.drs === 1,
+    });
+  }
+
   /** Lenkwinkel, den ein Auto für diesen Kurvenradius mindestens braucht. */
   steering(state) {
     const speed = state.speed / 3.6;
-    return speed > 5 ? Math.atan((2 * AXLE * state.gLat * GRAVITY) / speed ** 2) : 0;
+    if (speed <= 5) return 0;
+    // In überhöhten Kurven lenkt die Schräge mit: erst zurückrechnen, wie eng die Kurve ist.
+    const bank = (state.bank * Math.PI) / 180;
+    const turning = (state.gLat + Math.sin(bank)) / Math.cos(bank);
+    return Math.atan((2 * AXLE * turning * GRAVITY) / speed ** 2);
   }
 
   resize() {

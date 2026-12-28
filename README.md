@@ -16,6 +16,10 @@ Vogelperspektive oder in 3D.
   TV-Kameras am Rand.
 - **3D-Vergleich:** beide Autos nebeneinander, mit simulierter Federung, Radlast und Abtrieb.
 - **g-Kräfte:** Bremsen, Beschleunigen und Kurven als Punkt im Kreis, dazu die Höchstwerte der Runde.
+- **Kurvenlage:** beide Autos von hinten, mit Neigung und Last auf der linken und rechten Seite. In der
+  3D-Strecke neigen sich die Autos mit, wahlweise echt oder 5- und 10-fach verstärkt.
+- **Überhöhte Kurven:** In Zandvoort, Madrid, Dschidda und Abu Dhabi steht die Straße dort schräg, wo sie
+  es in echt tut.
 - **Werte:** Abstand, Speed, Gang, Gas und Bremse live, dazu Diagramme über die Runde. Die Strecke
   ist in der Farbe des Autos eingefärbt, das im jeweiligen Abschnitt schneller war.
 
@@ -80,8 +84,14 @@ Wie genau ist das?
 - **g-Kräfte sind berechnet, nicht gemessen.** Bremsen und Beschleunigen folgen aus dem Speed. Für die
   Kurvenkraft wird eine Fahrlinie geschätzt, die bis zu 4,5 m von der Streckenmitte abweicht. Sie ist
   für beide Autos gleich, Unterschiede kommen also nur vom Tempo. Kurze Spitzen fallen durch die
-  Glättung kleiner aus, überhöhte Kurven und Bodenwellen fehlen, und bei Funklücken sind einzelne
-  Ausreißer möglich.
+  Glättung kleiner aus, Bodenwellen fehlen, und bei Funklücken sind einzelne Ausreißer möglich.
+- **Überhöhte Kurven sind nachgeschlagen.** In den Daten steht die Schräge nicht. Eingebaut sind nur
+  Kurven mit veröffentlichtem Winkel: Zandvoort 3 (19°) und 14 (18°), Madrid 12 (13,5°), Dschidda 13
+  (12°) und Abu Dhabi 9 (5°). Weitere lassen sich in `banking.py` ergänzen. Wo die Schräge beginnt und
+  endet, ist angenommen, ebenso dass sie über die ganze Breite gleich ist. Die g-Kräfte gelten dort quer
+  zum Auto, also das, was der Fahrer spürt. Eine Gegenprobe stützt die Winkel: Als flache Kurve müssten
+  die Reifen in Zandvoort 3 mit dem Dreifachen ihrer Last haften, in den übrigen Kurven dort höchstens
+  mit dem 2,2-Fachen. Mit 19° ist es das 1,4-Fache.
 - **Rennmomente sind gefiltert.** Platzwechsel zählen nur auf der Strecke und nur, wenn die Rundenzeiten
   sie bestätigen. Boxenstopps, Autos mit einem Problem (über 5 s langsamer als das Feld) und die ersten
   25 s nach dem Start fallen weg. Vorfälle meldet die Rennleitung erst Minuten später. Seit Mitte 2026
@@ -93,12 +103,13 @@ Wie genau ist das?
   der Höhe meist nur wenige Zentimeter voneinander ab, und die Brücke in Suzuka entsteht von selbst.
   Die Fahrlinie ist geschätzt und für beide gleich. Fahren die Autos dicht beieinander, rückt die App
   sie nebeneinander, wer wirklich innen war, weiß sie nicht. Breite (12 m), Randsteine und Wiese sind
-  angenommen, Gebäude und überhöhte Kurven fehlen.
-- **Der 3D-Vergleich ist simuliert.** Federwege, Radlasten und Abtrieb kennt nur das Team. Das Modell
-  in `vehicle.py` leitet sie aus Speed und g-Kräften ab, mit angenommenen Kennwerten, die für alle
-  Autos und Strecken gleich sind. Es zeigt, wie ein typisches Auto reagiert, nicht welches Team das
-  bessere Fahrwerk hat. Echt sind Speed, Reifenmischung und bis 2025 das DRS. Für die beweglichen
-  Flügel ab 2026 liefert die Quelle keine Daten, der Abtrieb auf Geraden ist dort eher zu hoch.
+  angenommen, Gebäude fehlen.
+- **Kurvenlage und 3D-Vergleich sind simuliert.** Federwege, Radlasten und Abtrieb kennt nur das Team.
+  Das Modell in `vehicle.py` leitet sie aus Speed und g-Kräften ab, mit angenommenen Kennwerten, die
+  für alle Autos und Strecken gleich sind. Es zeigt, wie ein typisches Auto reagiert, nicht welches
+  Team das bessere Fahrwerk hat. Echt sind Speed, Reifenmischung und bis 2025 das DRS. Für die
+  beweglichen Flügel ab 2026 liefert die Quelle keine Daten, der Abtrieb auf Geraden ist dort eher zu
+  hoch.
 
 ## Aufbau
 
@@ -107,6 +118,7 @@ Wie genau ist das?
 | `src/f1_replay/sources/base.py` | Schnittstelle, die jede Datenquelle erfüllen muss |
 | `src/f1_replay/sources/openf1.py` | OpenF1 abrufen und zwischenspeichern |
 | `src/f1_replay/replay.py` | Strecke, Fahrtverlauf und Abstände berechnen |
+| `src/f1_replay/banking.py` | Überhöhte Kurven: Winkel, Lage und Wirkung auf die Kräfte |
 | `src/f1_replay/moments.py` | Überholmanöver, Vorfälle und Strafen finden |
 | `src/f1_replay/qualifying.py` | Runden nach Q1 bis Q3 ordnen, Bestzeiten, gestrichene Zeiten |
 | `src/f1_replay/liveries.py` | Farben der Teams |

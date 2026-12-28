@@ -38,25 +38,38 @@ def downforce(speed: np.ndarray, drs: np.ndarray | float = 0.0) -> np.ndarray:
 
 
 def wheel_loads(
-    speed: np.ndarray, g_long: np.ndarray, g_lat: np.ndarray, drs: np.ndarray | float = 0.0
+    speed: np.ndarray,
+    g_long: np.ndarray,
+    g_lat: np.ndarray,
+    drs: np.ndarray | float = 0.0,
+    g_down: np.ndarray | float = 1.0,
 ) -> np.ndarray:
     """Last auf jedem Rad in kN, Zeilen in der Reihenfolge von ``WHEELS``.
 
-    ``g_long`` ist beim Beschleunigen positiv, ``g_lat`` in Linkskurven.
+    ``g_long`` ist beim Beschleunigen positiv, ``g_lat`` in Linkskurven. ``g_down`` drückt
+    das Auto senkrecht auf die Fahrbahn, in überhöhten Kurven mit mehr als 1 g.
     """
     weight = MASS * GRAVITY
+    standing = weight * np.asarray(g_down)
     pressed_front, pressed_rear = downforce(speed, drs)
     # Beim Bremsen wandert Last nach vorn, in Linkskurven nach rechts.
     to_rear = weight * np.asarray(g_long) * CENTRE_HEIGHT / WHEELBASE
     to_right = weight * np.asarray(g_lat) * CENTRE_HEIGHT / TRACK_WIDTH
-    front = np.maximum(weight * FRONT_WEIGHT + pressed_front - to_rear, 0)
-    rear = np.maximum(weight * (1 - FRONT_WEIGHT) + pressed_rear + to_rear, 0)
+    front = np.maximum(standing * FRONT_WEIGHT + pressed_front - to_rear, 0)
+    rear = np.maximum(standing * (1 - FRONT_WEIGHT) + pressed_rear + to_rear, 0)
     rows = []
     for axle, share in ((front, FRONT_ROLL), (rear, 1 - FRONT_ROLL)):
         # Mehr als die ganze Last kann das kurveninnere Rad nicht abgeben.
         shift = np.clip(to_right * share, -axle / 2, axle / 2)
         rows += [axle / 2 - shift, axle / 2 + shift]
     return np.array(rows)
+
+
+def lean(loads: np.ndarray) -> np.ndarray:
+    """Neigung der Karosserie gegenüber der Fahrbahn in Grad, nach rechts positiv."""
+    front_left, front_right, rear_left, rear_right = loads / STIFFNESS / 1000  # Meter Federweg
+    deeper = (front_right + rear_right - front_left - rear_left) / 2
+    return np.degrees(np.arctan(deeper / TRACK_WIDTH))
 
 
 def describe() -> dict:

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from f1_replay.vehicle import GRAVITY, MASS, describe, downforce, wheel_loads
+from f1_replay.vehicle import GRAVITY, MASS, describe, downforce, lean, wheel_loads
 
 FL, FR, RL, RR = range(4)
 
@@ -45,3 +45,17 @@ def test_travel_stays_in_a_realistic_range():
     info = describe()
     travel = (loads(speed=90, g_lat=0) - info["restLoads"]) / info["stiffness"]
     assert 10 < travel.max() < 40  # Millimeter bei gut 320 km/h
+
+
+def test_body_leans_to_the_outside_of_the_turn():
+    left, right, straight = (lean(loads(g_lat=g)) for g in (4, -4, 0))
+    assert 0.5 < left < 1.5
+    assert right == pytest.approx(-left)
+    assert [straight, lean(loads(g_long=-4))] == pytest.approx([0, 0])
+
+
+def test_extra_weight_from_banking_reaches_every_wheel():
+    plain = loads(speed=40)
+    pressed = wheel_loads(np.array([40.0]), np.zeros(1), np.zeros(1), 0.0, np.array([2.0]))[:, 0]
+    assert (pressed > plain).all()
+    assert pressed.sum() - plain.sum() == pytest.approx(MASS * GRAVITY)

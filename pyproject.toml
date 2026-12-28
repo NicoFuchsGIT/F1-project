@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "f1-replay"
-version = "0.6.0"
+version = "0.7.0"
 description = "Zwei F1-Autos in einer Runde vergleichen, aus Rennen, Sprint oder Qualifying"
 readme = "README.md"
 requires-python = ">=3.10"
